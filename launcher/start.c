@@ -52,7 +52,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     if (!found) { swprintf(work, MAX_PATH + 16, L"%s\\build\\work", dir); found = launcher_in(work, exe, MAX_PATH + 48); }
     if (!found) {
         MessageBoxW(NULL, L"The launcher (build\\work\\TomodachiLauncher.exe) is not in this folder. Run Tomodachi-Life-PC-Setup.exe "
-                          L"again (Releases of the TomodachiLife-recomp project on GitHub) and choose this folder.", L"Tomodachi Life", MB_OK | MB_ICONERROR);
+                          L"again (Releases of the TomodachiLife-PC-Plus project on GitHub) and choose this folder.", L"Tomodachi Life", MB_OK | MB_ICONERROR);
         return 1;
     }
     swprintf(cmd, MAX_PATH + 64, L"\"%s\"%s", exe, ARGS);

@@ -2479,13 +2479,16 @@ private:
 
 void set_icon(SDL_Window* win) {
     int w = 0, h = 0, n = 0;
-    FILE* f = _wfopen((g_work / "title-logo.png").wstring().c_str(), L"rb");
-    stbi_uc* px = f ? stbi_load_from_file(f, &w, &h, &n, 4) : nullptr;
-    if (f) fclose(f);
-    if (px) {
-        if (SDL_Surface* s = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, px, w * 4)) { SDL_SetWindowIcon(win, s); SDL_DestroySurface(s); }
-        stbi_image_free(px);
-        return;
+    const fs::path candidates[] = {g_work / "title-logo.png", g_repo / "launcher" / "app_icon.png"};
+    for (const auto& path : candidates) {
+        FILE* f = _wfopen(path.wstring().c_str(), L"rb");
+        stbi_uc* px = f ? stbi_load_from_file(f, &w, &h, &n, 4) : nullptr;
+        if (f) fclose(f);
+        if (px) {
+            if (SDL_Surface* s = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, px, w * 4)) { SDL_SetWindowIcon(win, s); SDL_DestroySurface(s); }
+            stbi_image_free(px);
+            return;
+        }
     }
     const int S = 64;
     SDL_Surface* s = SDL_CreateSurface(S, S, SDL_PIXELFORMAT_RGBA32);
@@ -2493,12 +2496,13 @@ void set_icon(SDL_Window* win) {
     Uint32* p = (Uint32*)s->pixels;
     for (int y = 0; y < S; y++)
         for (int x = 0; x < S; x++) {
-            const float dx = x - S / 2 + 0.5f, dy = y - S / 2 + 0.5f, d = std::sqrt(dx * dx + dy * dy);
+            const float ax = std::fabs(x - S / 2 + 0.5f), ay = std::fabs(y - S / 2 + 0.5f);
+            const float qx = std::max(ax - 16.0f, 0.0f), qy = std::max(ay - 16.0f, 0.0f);
+            const float d = std::sqrt(qx * qx + qy * qy) - 12.0f;
             Uint8 r = 0, g = 0, b = 0, a = 0;
-            if (d < S / 2 - 1) { r = 255; g = 200; b = 40; a = 255; }
-            if (d >= S / 2 - 4 && d < S / 2 - 1) { r = 240; g = 120; b = 20; }
-            const float ex = std::fabs(dx) - 9, ey = dy + 7, m = std::sqrt(dx * dx + (dy - 2) * (dy - 2));
-            if (ex * ex + ey * ey < 14 || (dy > 4 && m > 13 && m < 17)) { r = 60; g = 40; b = 20; }
+            if (d < 0.0f) { r = 28; g = 172; b = 188; a = 255; }
+            if (d >= -3.0f && d < 0.0f) { r = 255; g = 198; b = 72; }
+            if ((ax < 4.5f && ay < 16.0f) || (ay < 4.5f && ax < 16.0f)) { r = 255; g = 214; b = 92; a = 255; }
             p[y * S + x] = Uint32(r) | Uint32(g) << 8 | Uint32(b) << 16 | Uint32(a) << 24;
         }
     SDL_SetWindowIcon(win, s);
@@ -2548,7 +2552,7 @@ int main(int argc, char** argv) {
         ww = usable.w * 7 / 10; wh = ww * 9 / 16;
         if (wh > usable.h * 8 / 10) { wh = usable.h * 8 / 10; ww = wh * 16 / 9; }
     }
-    SDL_Window* window = SDL_CreateWindow("Tomodachi Life Recomp", ww, wh,
+    SDL_Window* window = SDL_CreateWindow("Tomodachi Life PC Plus", ww, wh,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (shot || import_dir || auto_dump || play_now ? SDL_WINDOW_HIDDEN : 0));
     SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
     if (!renderer) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Tomodachi Life", SDL_GetError(), nullptr); return 1; }

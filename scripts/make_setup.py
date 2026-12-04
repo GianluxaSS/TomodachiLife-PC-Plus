@@ -31,7 +31,7 @@ TOP_EXES = [('Tomodachi Life.exe', ['-DSTART_PLAY']), ('Tomodachi Life Launcher.
 MANIFEST = b'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="TomodachiLifePC.Setup" version="1.0.0.0" processorArchitecture="amd64"/>
-  <description>Tomodachi Life PC Setup</description>
+  <description>Tomodachi Life PC Plus Setup</description>
   <dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
     processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
@@ -71,14 +71,17 @@ def payload(ref, out, top):
 
 
 def icon():
-    """a yellow smiling face, 16-256 px, as .ico bytes"""
+    """TomodachiLife-PC-Plus icon, 16-256 px, as .ico bytes (from launcher/app_icon.png or teal '+' fallback)"""
     from PIL import Image, ImageDraw
-    big = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
-    d = ImageDraw.Draw(big)
-    d.ellipse((8, 8, 248, 248), fill=(255, 200, 40, 255), outline=(240, 120, 20, 255), width=12)
-    d.ellipse((76, 70, 108, 118), fill=(60, 40, 20, 255))
-    d.ellipse((148, 70, 180, 118), fill=(60, 40, 20, 255))
-    d.arc((60, 80, 196, 200), 25, 155, fill=(60, 40, 20, 255), width=14)
+    path = os.path.join(REPO, 'launcher', 'app_icon.png')
+    if os.path.isfile(path):
+        big = Image.open(path).convert('RGBA').resize((256, 256), getattr(Image, 'Resampling', Image).LANCZOS)
+    else:
+        big = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
+        d = ImageDraw.Draw(big)
+        d.rounded_rectangle((12, 12, 244, 244), radius=54, fill=(28, 172, 188, 255), outline=(255, 198, 72, 255), width=10)
+        d.rounded_rectangle((112, 62, 144, 194), radius=10, fill=(255, 214, 92, 255))
+        d.rounded_rectangle((62, 112, 194, 144), radius=10, fill=(255, 214, 92, 255))
     f = io.BytesIO()
     big.save(f, format='ICO', sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     return f.getvalue()
@@ -95,8 +98,8 @@ def version_info(ver, desc):
     ms, ls = nums[0] << 16 | nums[1], nums[2] << 16 | nums[3]
     fixed = struct.pack('<13I', 0xFEEF04BD, 0x00010000, ms, ls, ms, ls, 0x3F, 0, 0x00040004, 1, 0, 0, 0)
     strings = b''
-    for key, val in (('CompanyName', 'TomodachiLife-recomp project'), ('FileDescription', desc), ('FileVersion', ver), ('LegalCopyright', 'Open source, see LICENSE'),
-                     ('ProductName', 'Tomodachi Life PC'), ('ProductVersion', ver)):
+    for key, val in (('CompanyName', 'TomodachiLife-PC-Plus'), ('FileDescription', desc), ('FileVersion', ver), ('LegalCopyright', 'Open source, see LICENSE'),
+                     ('ProductName', 'Tomodachi Life PC Plus'), ('ProductVersion', ver)):
         v = val.encode('utf-16-le') + b'\0\0'
         s = block(key, v, 1, len(val) + 1)
         strings += s + b'\0' * (-len(s) % 4)
@@ -159,7 +162,7 @@ def main():
         built = os.path.join(tmp, 'setup.exe')
         subprocess.run([a.clang, '-O2', '-w', '-I' + os.path.join(REPO, 'third_party', 'stb'), os.path.join(REPO, 'launcher', 'setup.c'), '-o', built, '-luser32', '-lshell32', '-lole32',
                         '-lcomctl32', '-luuid', '-Wl,/SUBSYSTEM:WINDOWS', '-Wl,/ENTRY:wWinMainCRTStartup'], check=True)
-        stamp(built, zipdata, ico, version=version_info(ver, 'Tomodachi Life PC Setup'))
+        stamp(built, zipdata, ico, version=version_info(ver, 'Tomodachi Life PC Plus Setup'))
         shutil.copyfile(built, exe)                       # (the temporary folder may be on another drive)
     commit = git('rev-parse', '--short=10', a.ref + '^{commit}').decode().strip()
     print('%s  (%.1f MB): %s at %s, launcher from %s' % (exe, os.path.getsize(exe) / 1048576, a.ref, commit, pkg))

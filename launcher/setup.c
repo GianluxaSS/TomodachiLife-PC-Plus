@@ -28,7 +28,7 @@
 #define STBI_NO_HDR
 #include "stb_image.h"
 
-static const wchar_t kTitle[] = L"Tomodachi Life PC";
+static const wchar_t kTitle[] = L"Tomodachi Life PC Plus";
 static const wchar_t kDefault[] = L"C:\\Games\\TomodachiLife";
 
 static int ascii_only(const wchar_t *s) { for (; *s; s++) if (*s < 32 || *s > 126) return 0; return 1; }
@@ -53,7 +53,7 @@ static int pick_folder(wchar_t *target) {
     int ok = 0;
     if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&dlg))) return 0;
     IFileOpenDialog_SetOptions(dlg, FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    IFileOpenDialog_SetTitle(dlg, L"Where should Tomodachi Life PC go? (about 15 GB)");
+    IFileOpenDialog_SetTitle(dlg, L"Where should Tomodachi Life PC Plus go? (about 15 GB)");
     if (SUCCEEDED(IFileOpenDialog_Show(dlg, NULL)) && SUCCEEDED(IFileOpenDialog_GetResult(dlg, &item)) &&
         SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &path))) {
         size_t n = wcslen(path);
@@ -79,9 +79,10 @@ static int ask(const wchar_t *target) {
     TASKDIALOGCONFIG c = {sizeof c};
     c.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
     c.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    c.hInstance = GetModuleHandleW(NULL);
     c.pszWindowTitle = kTitle;
-    c.pszMainIcon = TD_INFORMATION_ICON;
-    c.pszMainInstruction = L"Install Tomodachi Life PC";
+    c.pszMainIcon = MAKEINTRESOURCEW(1);
+    c.pszMainInstruction = L"Install Tomodachi Life PC Plus";
     c.pszContent = L"A native PC port of Tomodachi Life: Living the Dream. It is built on this PC from your own copy of the game "
                    L"(dumped from your Switch) and your console's prod.keys: nothing of the game is in this download.\n\n"
                    L"Next, the launcher opens, finds your game files and builds the game (about 40 minutes, once).";
@@ -90,7 +91,7 @@ static int ask(const wchar_t *target) {
     int pressed = 0;
     if (SUCCEEDED(TaskDialogIndirect(&c, &pressed, NULL, NULL))) return pressed == 1001 ? 1 : pressed == 1002 ? 2 : 0;
     wchar_t text[MAX_PATH + 160];        // (no comctl32 6: the plain message box)
-    swprintf(text, MAX_PATH + 160, L"Install Tomodachi Life PC to %s?\n\nYes: install there.  No: choose another folder.", target);
+    swprintf(text, MAX_PATH + 160, L"Install Tomodachi Life PC Plus to %s?\n\nYes: install there.  No: choose another folder.", target);
     const int r = MessageBoxW(NULL, text, kTitle, MB_YESNOCANCEL | MB_ICONQUESTION);
     return r == IDYES ? 1 : r == IDNO ? 2 : 0;
 }
@@ -160,7 +161,7 @@ static void shortcut(const wchar_t *exe, const wchar_t *dir) {
     if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&sl))) return;
     IShellLinkW_SetPath(sl, exe);
     IShellLinkW_SetWorkingDirectory(sl, dir);
-    IShellLinkW_SetDescription(sl, L"Tomodachi Life PC");
+    IShellLinkW_SetDescription(sl, L"Tomodachi Life PC Plus");
     if (SUCCEEDED(IShellLinkW_QueryInterface(sl, &IID_IPersistFile, (void **)&pf))) { IPersistFile_Save(pf, lnk, TRUE); IPersistFile_Release(pf); }
     IShellLinkW_Release(sl);
 }
