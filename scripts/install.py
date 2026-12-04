@@ -111,7 +111,7 @@ TOOLS = {   # checked 2026-10-19: SDL3 equals GitHub's own asset digest; LLVM's 
 # (None, None) until the maintainer has uploaded the package made from this commit and written its hash here; the
 # download is refused when the hash does not match, and setup.py uses the package only with the tree it was built from.
 RUNTIME_MIRROR = 'https://github.com/GianluxaSS/TomodachiLife-PC-Plus/releases/download/v1.1.0/'
-RUNTIME_RELEASE = (MIRROR + 'tomodachi-runtime-94537ac2f4.zip', 'b35960a27179e7f1644a36b5ff80da4604b48a26c8e74575b6331545054d3c4f')
+RUNTIME_RELEASE = (RUNTIME_MIRROR + 'tomodachi-runtime-b5edd1bfb6.zip', '0bcd715f1f252897c148e20ae4056ac0801b185238ca48d2458b9f51043d73c2')
 
 SETUP_STEPS = ['deps', 'stage', 'convert', 'tables', 'lift', 'sdk', 'compile', 'link', 'prepare']
 # expected seconds, measured 2026-10-28 on a PC with 9 jobs, 16 GB (compile scales with 12 / jobs)
