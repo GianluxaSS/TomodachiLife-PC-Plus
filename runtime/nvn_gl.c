@@ -1746,7 +1746,28 @@ static GLuint sampler_gl(const SamplerParams *p) {
             if (p->border_kind == 1) glSamplerParameterIuiv(s, GL_TEXTURE_BORDER_COLOR, (const GLuint *)bi); else glSamplerParameterIiv(s, GL_TEXTURE_BORDER_COLOR, bi);
         } else glSamplerParameterfv(s, GL_TEXTURE_BORDER_COLOR, b);
     }
-    if (p->aniso > 1.0f) glSamplerParameterf(s, GL_TEXTURE_MAX_ANISOTROPY_, p->aniso);
+    {
+        int min_idx = p->min < 6 ? p->min : 1;
+        float aniso = p->aniso;
+        static float max_aniso = 0.0f;
+        if (max_aniso <= 0.0f) {
+            glGetFloatv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT */, &max_aniso);
+            if (max_aniso < 1.0f || max_aniso > 64.0f) max_aniso = 16.0f;
+        }
+        {
+            static LONG64 raised;
+            float want = (float)gfx_options()->aniso;
+            if (want > aniso && min_idx >= 4 && p->cmode != 1 && p->reduction == 0) {
+                aniso = want;
+                raised++;
+                if (raised == 1 || raised % 100 == 0)
+                    printf("nvn_gl: anisotropic_filtering=%d: %lld samplers raised so far (this one from %.0f)\n",
+                           gfx_options()->aniso, (long long)raised, p->aniso);
+            }
+        }
+        if (aniso > max_aniso) aniso = max_aniso;
+        if (aniso > 1.0f) glSamplerParameterf(s, GL_TEXTURE_MAX_ANISOTROPY_, aniso);
+    }
     if (p->reduction == 1 || p->reduction == 2) glSamplerParameteri(s, 0x9366 /* TEXTURE_REDUCTION_MODE_ARB */, p->reduction == 1 ? 0x8007 : 0x8008);   /* min / max instead of average */
     if (p->cmode == 1) {
         glSamplerParameteri(s, GL_TEXTURE_COMPARE_MODE_, GL_COMPARE_REF_TO_TEXTURE_);
@@ -7891,8 +7912,17 @@ static void job_present(void *arg) {
         int d4[4];
         display_fit(sr[2], sr[3], (int)r.right, (int)r.bottom, d4);      /* 16:9, or wider with widescreen */
         if (d4[2] != r.right || d4[3] != r.bottom) { glColorMaski(0, 1, 1, 1, 1); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); }      /* the game's next draw restores its own mask */
-        if (wflip) glBlitFramebuffer(sr[0], sr[1], sr[0] + sr[2], sr[1] + sr[3], d4[0], r.bottom - d4[1], d4[0] + d4[2], r.bottom - d4[1] - d4[3], GL_COLOR_BUFFER_BIT, GL_LINEAR);
-        else glBlitFramebuffer(sr[0], sr[1], sr[0] + sr[2], sr[1] + sr[3], d4[0], d4[1], d4[0] + d4[2], d4[1] + d4[3], GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        int post_done = 0;
+#ifdef _WIN32
+        if (gfx_sharpness() > 0 || gfx_fxaa()) {
+            int is_srgb = (t->b.format == 0x37 || t->b.format == 0x38 || t->b.format == 0x9B || t->b.format == 0x9C);
+            post_done = post_gl_draw(t->o.gl, tw(t), th(t), is_srgb, sr, d4, (int)r.right, (int)r.bottom, wflip, gfx_fxaa(), gfx_sharpness());
+        }
+#endif
+        if (!post_done) {
+            if (wflip) glBlitFramebuffer(sr[0], sr[1], sr[0] + sr[2], sr[1] + sr[3], d4[0], r.bottom - d4[1], d4[0] + d4[2], r.bottom - d4[1] - d4[3], GL_COLOR_BUFFER_BIT, GL_LINEAR);
+            else glBlitFramebuffer(sr[0], sr[1], sr[0] + sr[2], sr[1] + sr[3], d4[0], d4[1], d4[0] + d4[2], d4[1] + d4[3], GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        }
         if (g_drawlog_frame >= 0 && frame == g_drawlog_frame + 1) save_bmp("frame_drawlog.bmp", t);      /* the frame the draw log describes */
         { int step = nvn_front_take_step_shot(); if (step) { char path[300]; const char *dir = getenv("SSBU_SHOT_DIR"); snprintf(path, sizeof path, "%s%sstep_%03d.bmp", dir ? dir : "", dir ? "/" : "", step - 1); save_bmp(path, t);
             if (getenv("SSBU_DRAWSHOT_SEAM")) printf("  SEAM: step %d shot, frame %lld, gl %u: %d rows\n", step - 1, (long long)frame, t->o.gl, seam_rows(g_fbo_read, tw(t), th(t)));

@@ -125,26 +125,19 @@ static int find_romfs(const char *dir, int depth, char *out) {
     FindClose(h);
     return found;
 }
-static int name_cmp(const void *a, const void *b) { return _stricmp((const char *)a, (const char *)b); }
+#include "mods_order.h"
 static void mods_find(void) {
     const char *env = getenv("TOMO_MODS");
-    char root[MAX_PATH], pat[MAX_PATH + 4], names[MODS_MAX][MAX_PATH];
-    int n = 0;
-    WIN32_FIND_DATAA fd;
+    char root[MAX_PATH], names[MODS_MAX][MAX_PATH];
+    int disabled = 0;
     snprintf(root, sizeof root, "%s", env && env[0] ? env : "..\\mods");
     if (!env || !env[0]) CreateDirectoryA(root, NULL);      /* so a player finds where mods go */
-    snprintf(pat, sizeof pat, "%s\\*", root);
-    HANDLE h = FindFirstFileA(pat, &fd);
-    printf("mods: the folder is %s%s\n", root, h == INVALID_HANDLE_VALUE ? " (empty, or it cannot be read)" : "");
-    if (h == INVALID_HANDLE_VALUE) return;
-    do if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != '.' && n < MODS_MAX) snprintf(names[n++], MAX_PATH, "%s", fd.cFileName);
-    while (FindNextFileA(h, &fd));
-    FindClose(h);
-    qsort(names, (size_t)n, MAX_PATH, name_cmp);
+    int n = mods_collect(root, names, MODS_MAX, &disabled);
+    printf("mods: the folder is %s (%d active, %d disabled)\n", root, n, disabled);
     for (int i = 0; i < n; i++) {
         char dir[MAX_PATH];
         snprintf(dir, sizeof dir, "%s\\%s", root, names[i]);
-        if (find_romfs(dir, 4, g_mods[g_mod_n])) printf("mods: %s: %s\n", names[i], g_mods[g_mod_n++]);
+        if (find_romfs(dir, 4, g_mods[g_mod_n])) printf("mods: #%d %s: %s\n", i + 1, names[i], g_mods[g_mod_n++]);
         else printf("mods: %s: no romfs folder in it (no file of it replaces the game's)\n", names[i]);
     }
 }

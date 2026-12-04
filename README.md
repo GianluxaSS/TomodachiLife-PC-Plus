@@ -1,12 +1,19 @@
-# Tomodachi Life: Living the Dream, native PC port
+# TomodachiLife-PC-Plus (Tomodachi Life: Living the Dream, native PC port)
 
-A static recompilation of *Tomodachi Life: Living the Dream* (Nintendo Switch) into a native Windows program. The game's
-own code is translated to C and compiled for your PC: no emulator runs underneath.
+Enhanced fork of [`josiahg2502-glitch/TomodachiLife-recomp`](https://github.com/josiahg2502-glitch/TomodachiLife-recomp) — a static recompilation of *Tomodachi Life: Living the Dream* (Nintendo Switch) into a native Windows program. The game's own code is translated to C and compiled for your PC: no emulator runs underneath.
 
 Also for **Linux and Steam Deck** ([docs/LINUX.md](docs/LINUX.md)) and **Android handhelds** ([docs/ANDROID.md](docs/ANDROID.md)).
 
-**Version 1.0.3.** You can play it from start to finish as far as we know; see [Known issues](#known-issues) for what is
-still open.
+**Version 1.1.0 (PC-Plus).** Built on upstream `v1.0.3`; see [Known issues](#known-issues) for what is still open.
+
+### What's new in TomodachiLife-PC-Plus (`v1.1.0`)
+- **OpenGL & F1 Graphics Enhancements:** `anisotropic_filtering` (`2x`–`16x`) now applies on OpenGL (NVIDIA) as well as Vulkan, real-time **FXAA** & **CAS Sharpness** post-processing (`runtime/nvn_gl_menu.c`), Day/Night overlay theme (`menu_theme`), and Italian UI labels in the `F1` PC Settings menu.
+- **Redesigned Italian Launcher (`launcher/launcher.cpp`):** 2-column dashboard with Light/Dark themes, quick graphics presets, and full settings integration.
+- **Mod Manager & Conflict Detector (`mods_order.h`):** Enable/disable and reorder `build\mods` via `mods.txt` without moving folders, with RomFS file-conflict detection.
+- **Multi-Island Profiles & Auto-Backups:** Manage multiple isolated save profiles and automatic rotating backups before launch.
+- **Multi-Format Mii Importer/Exporter (`launcher/mii_ltd.h`, `scripts/mii_import_helper.py`):** Import/export `.ltd` (ShareMii), `.charinfo`, `.ffsd`, 3DS/Wii U Mii QR codes, and Mii Studio codes into empty or existing slots.
+- **Online Relay & Co-op Co-pilot:** Standalone SU v1 UDP lobby/relay server (`tools/relay_server.py`) and controller Co-pilot merging (`copilot`).
+- **RecompLauncher Integration:** Added [`recomplauncher.json`](recomplauncher.json).
 
 **Nothing of the game is in this repository or in the release downloads.** You build it on your own PC from your own copy
 of the game, dumped from your own Switch, with your own console keys. Not affiliated with or endorsed by Nintendo.
@@ -36,7 +43,7 @@ Both 1.0.0 and 1.0.4 run. Other updates are not supported yet.
 
 ## Install
 
-1. Download **`Tomodachi-Life-PC-Setup.exe`** from the [newest release](https://github.com/josiahg2502-glitch/TomodachiLife-recomp/releases)
+1. Download **`Tomodachi-Life-PC-Setup.exe`** from the [newest release](https://github.com/GianluxaSS/TomodachiLife-PC-Plus/releases)
    and run it. Windows may say it protected your PC (the setup is not signed): click **More info**, then **Run anyway**.
 2. Choose where it goes (`C:\Games\TomodachiLife` by default; about 15 GB). The launcher opens.
 3. It finds your game files and keys by itself (Downloads, Desktop, Documents and emulator folders). Choose anything it
@@ -164,7 +171,7 @@ How the port works and what was done: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 
 ## Credits and licence
 
-Built on the runtime and tools of [ssbu-recomp](https://github.com/Denkishi/ssbu-recomp). GPL-3.0 (see `LICENSE`).
+Built on [`josiahg2502-glitch/TomodachiLife-recomp`](https://github.com/josiahg2502-glitch/TomodachiLife-recomp) and the runtime/tools of [ssbu-recomp](https://github.com/Denkishi/ssbu-recomp). GPL-3.0 (see `LICENSE`).
 Third-party code: SDL 3 (zlib), Dear ImGui (MIT), stb (MIT / public domain), libopus (BSD), FFmpeg (LGPL, downloaded by the
 installer), the open-source fonts in `runtime/fonts_open` (see the README there). The launcher's Mii import
 (`launcher/mii_ltd.h`) is a port of the `.ltd` import of [ShareMii](https://github.com/Star-F0rce/ShareMii) by Star-F0rce

@@ -48,6 +48,18 @@ float gfx_widescreen(void) { gfx_options(); return g_gfx_wide; }
 int gfx_stats_overlay(void) { gfx_options(); return g_gfx_stats; }
 int gfx_volume(void) { gfx_options(); return g_gfx_volume; }
 const char *gfx_language(void) { gfx_options(); return g_gfx_language; }
+static int g_gfx_sharpness;
+int gfx_sharpness(void) { gfx_options(); return g_gfx_sharpness; }
+void gfx_sharpness_set(int level) { gfx_options(); g_gfx_sharpness = level < 0 ? 0 : level > 3 ? 3 : level; }
+static int g_gfx_fxaa;
+int gfx_fxaa(void) { gfx_options(); return g_gfx_fxaa; }
+void gfx_fxaa_set(int on) { gfx_options(); g_gfx_fxaa = on != 0; }
+static int g_gfx_menu_theme;
+int gfx_menu_theme(void) { gfx_options(); return g_gfx_menu_theme; }
+void gfx_menu_theme_set(int dark) { gfx_options(); g_gfx_menu_theme = dark != 0; }
+static int g_gfx_copilot;
+int gfx_copilot(void) { gfx_options(); return g_gfx_copilot; }
+void gfx_copilot_set(int on) { gfx_options(); g_gfx_copilot = on != 0; }
 
 static const char *const k_default_ini =
 "; graphics.ini: display and rendering options of the native build (read once at start by gfx_options.c).\r\n"
@@ -124,10 +136,22 @@ static const char *const k_default_ini =
 ";   window is reduced to it in 2:1 steps (supersampling). Details and limits: plan\\phases\\O1_options.md.\r\n"
 "resolution_scale = 1.0\r\n"
 "\r\n"
-"; anisotropic_filtering = game | 2 | 4 | 8 | 16      (Vulkan)\r\n"
+"; anisotropic_filtering = game | 2 | 4 | 8 | 16      (OpenGL and Vulkan)\r\n"
 ";   game: each texture sampler keeps the value the game gave it. A number: at least that much on every sampler that\r\n"
 ";   filters between mip levels (sharper textures at flat angles; changes the picture, costs little on any GPU).\r\n"
 "anisotropic_filtering = game\r\n"
+"\r\n"
+"; sharpness = off | low | medium | high      (OpenGL post-process, live)\r\n"
+"sharpness = off\r\n"
+"\r\n"
+"; fxaa = off | on      (OpenGL post-process, live)\r\n"
+"fxaa = off\r\n"
+"\r\n"
+"; menu_theme = light | dark      (F1/F2 overlay theme, live)\r\n"
+"menu_theme = light\r\n"
+"\r\n"
+"; copilot = off | on      (merge controller 2..8 into Player 1 for co-op / Parsec, live)\r\n"
+"copilot = off\r\n"
 "\r\n"
 "; shader_wait = hold | skip      (Vulkan)\r\n"
 ";   What happens when a draw needs a shader or pipeline that is not ready yet (mostly the first time something is shown\r\n"
@@ -298,6 +322,10 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "menu")) g_gfx_menu = !_stricmp(val, "on") || !strcmp(val, "1");      /* U1 (menu.cpp) */
         else if (!_stricmp(key, "volume")) { g_gfx_volume = -1; if (_stricmp(val, "auto")) { int v = atoi(val); g_gfx_volume = v < 0 ? 0 : v > 100 ? 100 : v; } }
         else if (!_stricmp(key, "language")) { g_gfx_language[0] = 0; if (_stricmp(val, "auto")) snprintf(g_gfx_language, sizeof g_gfx_language, "%s", val); }
+        else if (!_stricmp(key, "sharpness")) g_gfx_sharpness = (!_stricmp(val, "low") || !strcmp(val, "1")) ? 1 : (!_stricmp(val, "medium") || !_stricmp(val, "med") || !strcmp(val, "2")) ? 2 : (!_stricmp(val, "high") || !strcmp(val, "3")) ? 3 : 0;
+        else if (!_stricmp(key, "fxaa")) g_gfx_fxaa = !_stricmp(val, "on") || !strcmp(val, "1");
+        else if (!_stricmp(key, "menu_theme")) g_gfx_menu_theme = !_stricmp(val, "dark") || !strcmp(val, "1");
+        else if (!_stricmp(key, "copilot")) g_gfx_copilot = !_stricmp(val, "on") || !strcmp(val, "1");
         else unknown++;
     }
     if (f) fclose(f);

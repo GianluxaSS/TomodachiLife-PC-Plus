@@ -28,6 +28,13 @@ typedef void (APIENTRY *mg_tpi_t)(GLuint, GLenum, GLint);
 typedef void (APIENTRY *mg_unit_t)(GLuint, GLuint);
 typedef void (APIENTRY *mg_dbv_t)(GLenum, GLsizei, GLenum, const void *, GLint);
 typedef void (APIENTRY *mg_bfs_t)(GLenum, GLenum, GLenum, GLenum);
+typedef void (APIENTRY *mg_shsrc_t)(GLuint, GLsizei, const char *const *, const GLint *);
+typedef void (APIENTRY *mg_shcomp_t)(GLuint);
+typedef void (APIENTRY *mg_shget_t)(GLuint, GLenum, GLint *);
+typedef void (APIENTRY *mg_shlog_t)(GLuint, GLsizei, GLsizei *, char *);
+typedef GLint (APIENTRY *mg_uloc_t)(GLuint, const char *);
+typedef void (APIENTRY *mg_u4f_loc_t)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
+typedef void (APIENTRY *mg_bsmp_t)(GLuint, GLuint);
 static struct {
     int state;                                     /* 0 not tried, 1 ready, -1 failed (the menu stays off) */
     HGLRC rc;
@@ -35,6 +42,10 @@ static struct {
     GLuint dxfbo, dxtex;                           /* this context's framebuffer on the DXGI picture (nvn_gl_dxgi.c) */
     int font_w, font_h;
     mg_u4f_t u4f; mg_bindvao_t bind_vao; mg_unit_t unit; mg_dbv_t draw; mg_bfs_t blend;
+    int post_state;                                /* 0 not tried, 1 ready, -1 failed */
+    GLuint post_prog, post_vao, post_smp;
+    GLint u_uv, u_texel, u_params;
+    mg_u4f_loc_t uni4f; mg_bsmp_t bind_smp;
 } g_mg;
 
 static int mg_init(HGLRC main_rc) {
@@ -165,4 +176,162 @@ static void menu_gl_draw(int W, int H) {
     wglMakeCurrent(g_dc, main_rc);
     glWaitSync(menu, 0, 0xFFFFFFFFFFFFFFFFull);
     glDeleteSync(menu);
+}
+
+static int mg_post_init(void) {
+    g_mg.post_state = -1;
+    mg_shsrc_t shsrc = (mg_shsrc_t)wglGetProcAddress("glShaderSource");
+    mg_shcomp_t shcomp = (mg_shcomp_t)wglGetProcAddress("glCompileShader");
+    mg_shget_t shget = (mg_shget_t)wglGetProcAddress("glGetShaderiv");
+    mg_shlog_t shlog = (mg_shlog_t)wglGetProcAddress("glGetShaderInfoLog");
+    mg_uloc_t uloc = (mg_uloc_t)wglGetProcAddress("glGetUniformLocation");
+    mg_vao_t vaos = (mg_vao_t)wglGetProcAddress("glCreateVertexArrays");
+    g_mg.uni4f = (mg_u4f_loc_t)wglGetProcAddress("glUniform4f");
+    g_mg.bind_smp = (mg_bsmp_t)wglGetProcAddress("glBindSampler");
+    if (!shsrc || !shcomp || !shget || !uloc || !vaos || !g_mg.uni4f || !g_mg.bind_smp) {
+        printf("nvn_gl: post-process: missing GL entry points\n");
+        return 0;
+    }
+    static const char *const vs_src =
+        "#version 450 core\n"
+        "layout(location=0) out vec2 v_t;\n"
+        "void main() {\n"
+        "  vec2 p = vec2(float((gl_VertexID & 1) * 4 - 1), float((gl_VertexID & 2) * 2 - 1));\n"
+        "  gl_Position = vec4(p, 0.0, 1.0);\n"
+        "  v_t = p * 0.5 + 0.5;\n"
+        "}\n";
+    static const char *const fs_src =
+        "#version 450 core\n"
+        "layout(location=0) in vec2 v_t;\n"
+        "layout(location=0) out vec4 fragColor;\n"
+        "layout(binding=0) uniform sampler2D u_tex;\n"
+        "uniform vec4 u_uv;\n"
+        "uniform vec4 u_texel;\n"
+        "uniform vec4 u_params;\n"
+        "vec3 to_srgb(vec3 c) {\n"
+        "  c = max(c, vec3(0.0));\n"
+        "  return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));\n"
+        "}\n"
+        "vec3 fetch(vec2 p, vec2 lo, vec2 hi) {\n"
+        "  vec3 c = texture(u_tex, clamp(p, lo, hi)).rgb;\n"
+        "  return u_texel.w > 0.5 ? to_srgb(c) : c;\n"
+        "}\n"
+        "float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+        "void main() {\n"
+        "  float ty = u_texel.z > 0.5 ? (1.0 - v_t.y) : v_t.y;\n"
+        "  vec2 uv = u_uv.xy + vec2(v_t.x, ty) * u_uv.zw;\n"
+        "  vec2 lo = u_uv.xy + 0.5 * u_texel.xy;\n"
+        "  vec2 hi = u_uv.xy + u_uv.zw - 0.5 * u_texel.xy;\n"
+        "  vec2 px = u_texel.xy;\n"
+        "  vec3 col = fetch(uv, lo, hi);\n"
+        "  if (u_params.x > 0.5) {\n"
+        "    vec3 nw = fetch(uv + vec2(-px.x, -px.y), lo, hi);\n"
+        "    vec3 ne = fetch(uv + vec2( px.x, -px.y), lo, hi);\n"
+        "    vec3 sw = fetch(uv + vec2(-px.x,  px.y), lo, hi);\n"
+        "    vec3 se = fetch(uv + vec2( px.x,  px.y), lo, hi);\n"
+        "    float lM = luma(col), lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se);\n"
+        "    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));\n"
+        "    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));\n"
+        "    if (lMax - lMin >= max(0.0312, lMax * 0.125)) {\n"
+        "      vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));\n"
+        "      float dirR = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);\n"
+        "      float rcpM = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirR);\n"
+        "      dir = clamp(dir * rcpM, vec2(-8.0), vec2(8.0)) * px;\n"
+        "      vec3 a = 0.5 * (fetch(uv + dir * (1.0/3.0 - 0.5), lo, hi) + fetch(uv + dir * (2.0/3.0 - 0.5), lo, hi));\n"
+        "      vec3 b = a * 0.5 + 0.25 * (fetch(uv + dir * -0.5, lo, hi) + fetch(uv + dir * 0.5, lo, hi));\n"
+        "      float lB = luma(b);\n"
+        "      col = (lB < lMin || lB > lMax) ? a : b;\n"
+        "    }\n"
+        "  }\n"
+        "  if (u_params.y > 0.01) {\n"
+        "    vec3 n = fetch(uv + vec2(0.0, -px.y), lo, hi);\n"
+        "    vec3 s = fetch(uv + vec2(0.0,  px.y), lo, hi);\n"
+        "    vec3 w = fetch(uv + vec2(-px.x, 0.0), lo, hi);\n"
+        "    vec3 e = fetch(uv + vec2( px.x, 0.0), lo, hi);\n"
+        "    vec3 mn = min(col, min(min(n, s), min(w, e)));\n"
+        "    vec3 mx = max(col, max(max(n, s), max(w, e)));\n"
+        "    vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));\n"
+        "    vec3 wt = -amp * (u_params.y * 0.20);\n"
+        "    col = clamp((col + (n + s + w + e) * wt) / (1.0 + 4.0 * wt), 0.0, 1.0);\n"
+        "  }\n"
+        "  fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n"
+        "}\n";
+    GLuint sh[2] = {glCreateShader(0x8B31), glCreateShader(0x8B30)};
+    shsrc(sh[0], 1, &vs_src, NULL);
+    shsrc(sh[1], 1, &fs_src, NULL);
+    for (int i = 0; i < 2; i++) {
+        GLint ok = 0;
+        shcomp(sh[i]);
+        shget(sh[i], 0x8B81 /* COMPILE_STATUS */, &ok);
+        if (!ok) {
+            char log[512] = "";
+            if (shlog) shlog(sh[i], sizeof log, NULL, log);
+            printf("nvn_gl: post-process shader %d compile failed: %s\n", i, log);
+            glDeleteShader(sh[0]); glDeleteShader(sh[1]);
+            return 0;
+        }
+    }
+    g_mg.post_prog = glCreateProgram();
+    glAttachShader(g_mg.post_prog, sh[0]); glAttachShader(g_mg.post_prog, sh[1]);
+    glLinkProgram(g_mg.post_prog);
+    glDeleteShader(sh[0]); glDeleteShader(sh[1]);
+    GLint ok = 0;
+    glGetProgramiv(g_mg.post_prog, 0x8B82, &ok);
+    if (!ok) {
+        char log[512] = "";
+        glGetProgramInfoLog(g_mg.post_prog, sizeof log, NULL, log);
+        printf("nvn_gl: post-process link failed: %s\n", log);
+        return 0;
+    }
+    g_mg.u_uv = uloc(g_mg.post_prog, "u_uv");
+    g_mg.u_texel = uloc(g_mg.post_prog, "u_texel");
+    g_mg.u_params = uloc(g_mg.post_prog, "u_params");
+    vaos(1, &g_mg.post_vao);
+    glGenSamplers(1, &g_mg.post_smp);
+    glSamplerParameteri(g_mg.post_smp, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glSamplerParameteri(g_mg.post_smp, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glSamplerParameteri(g_mg.post_smp, GL_TEXTURE_WRAP_S, 0x812F);
+    glSamplerParameteri(g_mg.post_smp, GL_TEXTURE_WRAP_T, 0x812F);
+    g_mg.post_state = 1;
+    printf("nvn_gl: post-process pass ready (FXAA + CAS sharpening)\n");
+    return 1;
+}
+
+static int post_gl_draw(GLuint src_tex, int tex_w, int tex_h, int is_srgb, const int sr[4], const int d4[4], int win_w, int win_h, int wflip, int fxaa, int sharp) {
+    static const float k_sharp_val[4] = {0.0f, 0.35f, 0.65f, 0.95f};
+    if ((!fxaa && sharp <= 0) || g_mg.state < 0 || g_mg.post_state < 0 || !src_tex || tex_w <= 0 || tex_h <= 0 || d4[2] <= 0 || d4[3] <= 0) return 0;
+    HGLRC main_rc = wglGetCurrentContext();
+    if (!g_mg.state && !mg_init(main_rc)) return 0;
+    void *picture = glFenceSync(0x9117, 0);
+    glFlush();
+    if (!wglMakeCurrent(g_dc, g_mg.rc)) { glDeleteSync(picture); return 0; }
+    glWaitSync(picture, 0, 0xFFFFFFFFFFFFFFFFull);
+    glDeleteSync(picture);
+    if (g_mg.post_state == 0 && !mg_post_init()) {
+        wglMakeCurrent(g_dc, main_rc);
+        return 0;
+    }
+    int top_first = !wflip && g_dx.state == 1 && g_dx.tex;
+    if (top_first) {
+        if (!g_mg.dxfbo) glGenFramebuffers(1, &g_mg.dxfbo);
+        glBindFramebuffer(GL_FRAMEBUFFER_, g_mg.dxfbo);
+        if (g_mg.dxtex != g_dx.tex) { glFramebufferTexture(GL_FRAMEBUFFER_, GL_COLOR_ATTACHMENT0_, g_dx.tex, 0); g_mg.dxtex = g_dx.tex; }
+    } else glBindFramebuffer(GL_FRAMEBUFFER_, 0);
+    glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_FRAMEBUFFER_SRGB_);
+    glViewport(d4[0], wflip ? (win_h - d4[1] - d4[3]) : d4[1], d4[2], d4[3]);
+    glUseProgram(g_mg.post_prog);
+    g_mg.bind_vao(g_mg.post_vao);
+    g_mg.unit(0, src_tex);
+    g_mg.bind_smp(0, g_mg.post_smp);
+    g_mg.uni4f(g_mg.u_uv, (float)sr[0] / (float)tex_w, (float)sr[1] / (float)tex_h, (float)sr[2] / (float)tex_w, (float)sr[3] / (float)tex_h);
+    g_mg.uni4f(g_mg.u_texel, 1.0f / (float)tex_w, 1.0f / (float)tex_h, wflip ? 1.0f : 0.0f, is_srgb ? 1.0f : 0.0f);
+    g_mg.uni4f(g_mg.u_params, fxaa ? 1.0f : 0.0f, k_sharp_val[sharp < 0 ? 0 : sharp > 3 ? 3 : sharp], 0.0f, 0.0f);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    g_mg.bind_smp(0, 0);
+    void *done = glFenceSync(0x9117, 0);
+    glFlush();
+    wglMakeCurrent(g_dc, main_rc);
+    glWaitSync(done, 0, 0xFFFFFFFFFFFFFFFFull);
+    glDeleteSync(done);
+    return 1;
 }

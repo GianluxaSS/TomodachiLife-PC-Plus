@@ -66,6 +66,7 @@ int nnpad_kb_vk(int idx); void nnpad_kb_text(int idx, char *o, int n); void nnpa
 const char *nnpad_kb_label(int idx); void nnpad_vk_name(int vk, char *o, int n); int nnpad_describe(char *out, int n); const char *nnpad_config_path(void);
 int nnaoc_owned(const int **list);                                   /* nnmisc.c */
 long long nvn_front_presents(void); void nvn_front_osk_redraw(void); /* nvn_gl.c */
+int nvn_renderer_is_vk(void);                                         /* nvn_gl.c */
 const char *nvn_vk_device_name(void);                                /* nvn_vk_menu.c */
 int osk_active(void);                                                /* osk.c */
 int osk_up(void);
@@ -1404,17 +1405,10 @@ static void sec_log(void) {
     ImGui::EndChild();
 }
 
+static void draw_stats(void);
+
 /* ------------------------------------------------------------------ the stats overlay (F2), top right */
-static void draw_stats(void) {
-    float sum = 0;
-    int n = 0;
-    for (int i = 0; i < 120; i++) if (g_ft[i] > 0) { sum += g_ft[i]; n++; }
-    float avg = n ? sum / (float)n : 0;
-    NetStats ns;
-    memset(&ns, 0, sizeof ns);
-    net_stats_get(&ns);
-    static int ra_cfg = -1;
-    if (ra_cfg < 0) { const char *e = getenv("SSBU_RUNAHEAD"); ra_cfg = e ? (e[0] && e[0] != '0') : gfx_runahead(); }
+static void draw_stats_classic(float avg, const NetStats &ns, int ra_cfg) {
     ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 8, g_open ? ImGui::GetFrameHeight() + 8 : 8), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.6f);
@@ -1644,46 +1638,145 @@ static void draw_menu(int cw, int ch) {
     ImGui::End();
 }
 
-/* ------------------------------------------------------------------ the in-game settings screen in the game's own style
- * (its Settings screens: the yellow page, the wavy band at the bottom, white rounded cards, the chosen one yellow with
- * wavy stripes, navy text in the game's Seurat font, the B / Back footer). Played like the game's menus: the d-pad or the
- * arrow keys move, left / right change a value, A / Enter changes or chooses, B / Esc / Backspace goes back; the mouse
- * points and clicks, the wheel moves. SSBU_MENU_CLASSIC=1 (and the old SSBU_MENU_TEST): the Dear ImGui pages instead. */
+/* ------------------------------------------------------------------ Impostazioni PC (F1 / HOME) + Overlay F2
+ * Design moderno a 4 schede in stile Tomodachi Life, con tema Giorno (chiaro) / Notte (scuro),
+ * controlli vettoriali (toggle, barre volume, badge Riavvio) e lingua italiana.
+ * SSBU_MENU_CLASSIC=1 (e SSBU_MENU_TEST): usa le vecchie pagine Dear ImGui. */
 extern "C" void tomo_save_now(void);
 extern "C" int tomo_save_state(void);
-enum { T_SCREEN, T_SIZE, T_RES, T_WIDE, T_FPS, T_VSYNC, T_RENDER, T_VOLUME, T_LANG, T_FF, T_FASTM, T_CTRL, T_MOUSE, T_SAVE, T_QUIT, T_N };
-enum { A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK };
+
+enum {
+    T_PRESET, T_SCREEN, T_SIZE, T_RES, T_WIDE, T_ANISO, T_SHARP, T_FXAA,
+    T_FPS, T_VSYNC, T_RENDER, T_STATS, T_FASTM, T_FF,
+    T_VOLUME, T_LANG, T_MOUSE, T_COPILOT, T_CTRL, T_THEME,
+    T_SAVE, T_RESTART, T_QUIT,
+    T_N
+};
+enum { TTAB_GFX = 0, TTAB_PERF, TTAB_GAME, TTAB_SESSION, TTAB_N };
+enum { A_UP, A_DOWN, A_LEFT, A_RIGHT, A_OK, A_BACK, A_TAB_PREV, A_TAB_NEXT };
+
+static int g_t_tab = TTAB_GFX;
+static int g_t_sel, g_t_dlg, g_t_dlg_sel, g_t_opened, g_t_wide = -1, g_t_wide0, g_t_fps, g_t_fps0;
+static int g_t_sharp, g_t_fxaa, g_t_theme, g_t_ff, g_t_page;
+static float g_t_hl_y = -1.0f;
+static double g_t_open_t;
+
 static int t_shown(int row) {
 #ifdef __ANDROID__
-    return row != T_SCREEN && row != T_SIZE && row != T_RENDER && row != T_MOUSE;      /* a handheld: no window, Vulkan only, no mouse */
+    return row != T_SCREEN && row != T_SIZE && row != T_RENDER && row != T_MOUSE && row != T_SHARP && row != T_FXAA;
 #else
     (void)row;
     return 1;
 #endif
 }
-static int g_t_sel, g_t_dlg, g_t_dlg_sel, g_t_opened, g_t_wide = -1, g_t_wide0, g_t_fps, g_t_fps0;
-static double g_t_open_t;
-static const float k_res[] = {0.5f, 0.6667f, 1.0f, 1.5f, 2.0f, 3.0f};      /* below 1080p: handhelds and weak GPUs */
-static const char *const k_res_name[] = {"540p", "720p", "1080p", "1620p", "4K", "Above 4K (3240p)"};
+
+static const int k_ttab[T_N] = {
+    TTAB_GFX, TTAB_GFX, TTAB_GFX, TTAB_GFX, TTAB_GFX, TTAB_GFX, TTAB_GFX, TTAB_GFX,
+    TTAB_PERF, TTAB_PERF, TTAB_PERF, TTAB_PERF, TTAB_PERF, TTAB_PERF,
+    TTAB_GAME, TTAB_GAME, TTAB_GAME, TTAB_GAME, TTAB_GAME, TTAB_GAME,
+    TTAB_SESSION, TTAB_SESSION, TTAB_SESSION
+};
+static const char *const k_tab_name[TTAB_N] = {"Grafica", "Prestazioni", "Gioco & Audio", "Partita"};
+
+static const float k_res[] = {0.5f, 0.6667f, 1.0f, 1.5f, 2.0f, 3.0f};
+static const char *const k_res_name[] = {"540p (0.5x)", "720p (0.67x)", "1080p (1.0x)", "1620p (1.5x)", "4K (2.0x)", "Oltre 4K (3.0x)"};
 static const char *const k_wide[] = {"off", "auto"};
-static const char *const k_wide_name[] = {"Off (16:9)", "Fit the screen"};
-static const int k_vsync_order[] = {5, 4, 0, 1, 2};      /* auto, display, clock, on, off (indices of k_vsync) */
-static const char *const k_vsync_name[] = {"Steady clock", "On", "Off (may tear)", "Mailbox", "Follow the monitor", "Automatic"};
-static const char *const k_window_name[] = {"Window", "Borderless", "Full screen"};
-static const char *const k_renderer_name[] = {"Vulkan", "OpenGL (NVIDIA cards)", "Automatic"};
-static const char *const k_tlabel[T_N] = {"Screen", "Window size", "Resolution", "Widescreen", "Frame rate", "Vsync", "Renderer", "Volume", "Language",
+static const char *const k_wide_name[] = {"No (16:9)", "Adatta allo schermo"};
+static const char *const k_aniso_name[] = {"Gioco", "2x", "4x", "8x", "16x"};
+static const char *const k_sharp_ini[] = {"off", "low", "medium", "high"};
+static const char *const k_sharp_name[] = {"No", "Leggera", "Media", "Forte"};
+static const char *const k_preset_name[] = {"Personalizzato", "Originale Switch", "HD Bilanciato", "Ultra 4K", "Massima Fluidit\xC3\xA0"};
+static const int k_vsync_order[] = {5, 4, 0, 1, 2};
+static const char *const k_vsync_name[] = {"Clock stabile", "Attiva", "Disattiva (tearing)", "Mailbox", "Segui monitor", "Automatica"};
+static const char *const k_window_name[] = {"Finestra", "Senza bordi", "Schermo intero"};
+static const char *const k_renderer_name[] = {"Vulkan", "OpenGL (NVIDIA)", "Automatico"};
+static const char *const k_theme_name[] = {"Giorno (Chiaro)", "Notte (Scuro)"};
+static const char *const k_lang_name_it[] = {
+    "Automatica (Windows)", "Giapponese", "Inglese (US)", "Inglese (UK)",
+    "Francese", "Francese (Canada)", "Tedesco", "Italiano",
+    "Spagnolo (Spagna)", "Spagnolo (America Lat.)", "Cinese (semplificato)", "Cinese (tradizionale)",
+    "Coreano", "Olandese"
+};
+
+static const char *const k_tlabel[T_N] = {
+    "Preset grafico", "Schermo", "Dimensione finestra", "Risoluzione interna", "Widescreen", "Filtro anisotropico", "Nitidezza (Sharpening)", "Anti-aliasing (FXAA)",
+    "Frequenza fotogrammi", "Sincronia verticale (Vsync)", "Renderer grafico", "Overlay FPS e frame-time (F2)", "Menu e caricamenti rapidi (2\xC3\x97)",
 #ifdef __ANDROID__
-    "Fast-forward (both sticks)",
+    "Avanzamento rapido (L3+R3)",
 #else
-    "Fast-forward (Tab or both sticks)",
+    "Avanzamento rapido (Tab o L3+R3)",
 #endif
-    "Faster menus and loading", "Controls", "Mouse controls", "Save now", "Quit to desktop"};
-static int g_t_ff;
-static int g_t_page;                           /* 0 PC Settings, 1 Controls (tc_*) */
+    "Volume audio", "Lingua del gioco", "Controlli con il mouse", "Co-op Co-pilot (2\xC2\xB0 pad su P1)", "Configura controlli...", "Tema menu F1",
+    "Salva subito", "Riavvia il gioco", "Esci al desktop"
+};
+
+static const char *const k_tdesc[T_N] = {
+    "Applica subito una combinazione consigliata di risoluzione, filtri e FPS.",
+    "Passa tra finestra ridimensionabile, finestra senza bordi o schermo intero.",
+    "Sceglie la dimensione della finestra di gioco in modalit\xC3\xA0 Finestra.",
+    "Scala interna di rendering rispetto a 1080p (riavvio necessario).",
+    "Allarga la visuale 3D su schermi ultrawide mantenendo i menu in 16:9.",
+    "Migliora la nitidezza delle texture viste di scorcio (OpenGL e Vulkan; riavvio).",
+    "Filtro CAS in tempo reale per rendere pi\xC3\xB9 definiti i dettagli 3D (OpenGL).",
+    "Attenua i bordi scalettati dei modelli 3D in tempo reale (OpenGL).",
+    "Imposta il limite fotogrammi del gioco: 60 fps fluidi, Auto o 30 fps originali.",
+    "Controlla la sincronizzazione con il monitor per evitare tearing o ritardi.",
+    "Sceglie il motore grafico: Automatico usa OpenGL su NVIDIA, Vulkan altrove.",
+    "Mostra il contatore FPS, il grafico del frame-time e lo stato rete in alto a destra.",
+    "Raddoppia la velocit\xC3\xA0 di schermate di caricamento e menu (non mentre parlano i Mii).",
+    "Velocit\xC3\xA0 applicata tenendo premuto Tab o entrambi gli stick (2\xC3\x97, 3\xC3\x97 o 4\xC3\x97).",
+    "Regola il volume principale del gioco senza uscire (A o frecce sinistra/destra).",
+    "Imposta la lingua dei testi e delle voci del gioco (riavvio necessario).",
+    "Permette di muovere la mano del gioco e interagire direttamente col mouse.",
+    "Unisce un secondo controller al Giocatore 1 per co-op locale o con Parsec.",
+    "Apre la schermata di rimappatura per controller e tastiera.",
+    "Cambia subito l'aspetto del menu F1 e dell'overlay F2 tra Giorno e Notte.",
+    "Salva immediatamente la partita in corso senza tornare al titolo.",
+    "Riavvia il gioco mantenendo le impostazioni appena salvate in graphics.ini.",
+    "Chiude il gioco e torna al desktop (chiede prima conferma)."
+};
+
 static void tc_open(void);
 static void tc_act(int a);
 static const char *tc_device_name(void);
-static const uint32_t NAVY = 0x022240;
+
+struct TomoTheme {
+    uint32_t scrim; float scrim_a;
+    uint32_t modal_bg, modal_border, header_bg, header_div;
+    uint32_t row_bg, row_border, row_act_bg, row_act_border, row_accent;
+    uint32_t tab_bg, tab_act_bg, tab_act_ink;
+    uint32_t ink, ink_sub;
+    uint32_t tog_off, tog_on, tog_knob;
+    uint32_t badge_rst_bg, badge_rst_fg, badge_ok_bg, badge_ok_fg;
+    uint32_t danger, footer_bg, card_shadow, hint_bg;
+};
+
+static TomoTheme tomo_theme(void) {
+    if (g_t_theme) {
+        TomoTheme d = {
+            0x060910, 0.64f,
+            0x141B29, 0x2B3954, 0x1A2336, 0x2A3852,
+            0x1B2436, 0x28354D, 0x25334F, 0xFFCA42, 0xFF8C42,
+            0x202B40, 0xFFCA42, 0x131B29,
+            0xF2F6FC, 0x90A4C0,
+            0x33415C, 0x34D399, 0xFFFFFF,
+            0x3D2E14, 0xFBBF24, 0x12352A, 0x4ADE80,
+            0xF87171, 0x101622, 0x000000, 0x182235
+        };
+        return d;
+    }
+    TomoTheme l = {
+        0x142233, 0.44f,
+        0xFFFDF8, 0xE6DFCF, 0xFFF5D6, 0xF0D588,
+        0xFFFFFF, 0xE8E1D3, 0xFFF2BC, 0xF2B705, 0xFF7A45,
+        0xF3ECE0, 0xFFCF33, 0x162C46,
+        0x162C46, 0x5B6E84,
+        0xD0D8E2, 0x28B872, 0xFFFFFF,
+        0xFFF0D4, 0xA65800, 0xDCFCE7, 0x166534,
+        0xDC3545, 0xF9F4E8, 0x162C46, 0xFFFDF8
+    };
+    return l;
+}
 
 static int classic(void) {
     static int c = -1;
@@ -1693,14 +1786,18 @@ static int classic(void) {
 static void t_init(void) {
     float w = gfx_widescreen();
     g_t_wide0 = g_t_wide = w < 0 ? 1 : 0;
-    g_t_fps0 = g_t_fps = gfx_frame_rate_auto() ? 0 : gfx_frame_rate();      /* (0: auto) */
+    g_t_fps0 = g_t_fps = gfx_frame_rate_auto() ? 0 : gfx_frame_rate();
     g_t_ff = gfx_ff_speed();
+    g_t_sharp = gfx_sharpness();
+    g_t_fxaa = gfx_fxaa();
+    g_t_theme = gfx_menu_theme();
 }
 static int t_res_idx(void) { int b = 0; for (int i = 1; i < N(k_res); i++) if (fabsf(k_res[i] - S.scale) < fabsf(k_res[b] - S.scale)) b = i; return b; }
-static int t_changed(int r) {                  /* a setting read at start, changed since: it applies at the next start */
+static int t_changed(int r) {
     switch (r) {
     case T_RES: return fabsf(S.scale - S0.scale) > 0.001f;
     case T_WIDE: return g_t_wide != g_t_wide0;
+    case T_ANISO: return S.aniso != S0.aniso;
     case T_FPS: return g_t_fps != g_t_fps0;
     case T_VSYNC: return S.vsync != S0.vsync;
     case T_RENDER: return S.renderer != S0.renderer;
@@ -1708,52 +1805,116 @@ static int t_changed(int r) {                  /* a setting read at start, chang
     }
     return 0;
 }
+static int t_restart_needed(void) {
+    return t_changed(T_RES) || t_changed(T_WIDE) || t_changed(T_ANISO) ||
+           t_changed(T_FPS) || t_changed(T_VSYNC) || t_changed(T_RENDER) || t_changed(T_LANG);
+}
+static int t_preset_current(void) {
+    if (fabsf(S.scale - 1.0f) < 0.01f && S.aniso == 0 && g_t_sharp == 0 && g_t_fxaa == 0 && g_t_fps == 30) return 1;
+    if (fabsf(S.scale - 1.0f) < 0.01f && S.aniso == 3 && g_t_sharp == 1 && g_t_fxaa == 1 && g_t_fps == 60) return 2;
+    if (fabsf(S.scale - 2.0f) < 0.01f && S.aniso == 4 && g_t_sharp == 2 && g_t_fxaa == 0 && g_t_fps == 60) return 3;
+    if (fabsf(S.scale - 0.6667f) < 0.01f && S.aniso == 2 && g_t_sharp == 1 && g_t_fxaa == 0 && g_t_fps == 60) return 4;
+    return 0;
+}
+static void t_apply_preset(int p) {
+    if (p == 1) { S.scale = 1.0f; S.aniso = 0; g_t_sharp = 0; g_t_fxaa = 0; g_t_fps = 30; }
+    else if (p == 2) { S.scale = 1.0f; S.aniso = 3; g_t_sharp = 1; g_t_fxaa = 1; g_t_fps = 60; }
+    else if (p == 3) { S.scale = 2.0f; S.aniso = 4; g_t_sharp = 2; g_t_fxaa = 0; g_t_fps = 60; }
+    else if (p == 4) { S.scale = 0.6667f; S.aniso = 2; g_t_sharp = 1; g_t_fxaa = 0; g_t_fps = 60; }
+    else return;
+    char v[16];
+    snprintf(v, sizeof v, S.scale == (float)(int)S.scale ? "%.1f" : "%.4g", S.scale);
+    ini("resolution_scale", v);
+    ini("anisotropic_filtering", k_aniso[S.aniso]);
+    gfx_sharpness_set(g_t_sharp); ini("sharpness", k_sharp_ini[g_t_sharp]);
+    gfx_fxaa_set(g_t_fxaa); ini("fxaa", k_onoff[g_t_fxaa]);
+    ini("frame_rate", g_t_fps == 60 ? "60" : "30");
+}
+static void t_first_in_tab(int tab) {
+    for (int r = 0; r < T_N; r++) if (k_ttab[r] == tab && t_shown(r)) { g_t_sel = r; return; }
+}
+static int t_is_toggle(int r) { return r == T_FXAA || r == T_STATS || r == T_FASTM || r == T_MOUSE || r == T_COPILOT; }
+static int t_toggle_val(int r) {
+    if (r == T_FXAA) return g_t_fxaa;
+    if (r == T_STATS) return S.stats;
+    if (r == T_FASTM) return gfx_fast_menus();
+    if (r == T_MOUSE) return gfx_mouse();
+    if (r == T_COPILOT) return gfx_copilot();
+    return 0;
+}
 static void t_value(int r, char *v, int n) {
     int wm = display_window_mode();
     switch (r) {
+    case T_PRESET: snprintf(v, (size_t)n, "%s", k_preset_name[t_preset_current()]); break;
     case T_SCREEN: snprintf(v, (size_t)n, "%s", k_window_name[wm >= 0 && wm < 3 ? wm : 0]); break;
-    case T_SIZE: snprintf(v, (size_t)n, "%s", S.size < 0 ? "Custom" : k_size_name[S.size]); break;
+    case T_SIZE: snprintf(v, (size_t)n, "%s", S.size < 0 ? "Personalizzata" : k_size_name[S.size]); break;
     case T_RES: snprintf(v, (size_t)n, "%s", k_res_name[t_res_idx()]); break;
     case T_WIDE: snprintf(v, (size_t)n, "%s", k_wide_name[g_t_wide]); break;
-    case T_FPS: snprintf(v, (size_t)n, "%s", !g_t_fps ? "Auto (60 or 30)" : g_t_fps == 60 ? "60 fps" : "30 fps"); break;
+    case T_ANISO: snprintf(v, (size_t)n, "%s", k_aniso_name[S.aniso]); break;
+    case T_SHARP: snprintf(v, (size_t)n, "%s", nvn_renderer_is_vk() ? "Solo OpenGL" : k_sharp_name[g_t_sharp]); break;
+    case T_FXAA: snprintf(v, (size_t)n, "%s", nvn_renderer_is_vk() ? "Solo OpenGL" : (g_t_fxaa ? "S\xC3\xAC" : "No")); break;
+    case T_FPS: snprintf(v, (size_t)n, "%s", !g_t_fps ? "Auto (60 / 30)" : g_t_fps == 60 ? "60 fps" : "30 fps"); break;
     case T_VSYNC: snprintf(v, (size_t)n, "%s", k_vsync_name[S.vsync]); break;
     case T_RENDER: snprintf(v, (size_t)n, "%s", k_renderer_name[S.renderer]); break;
-    case T_VOLUME: snprintf(v, (size_t)n, "%d", S.volume < 0 ? 100 : S.volume); break;
-    case T_LANG: snprintf(v, (size_t)n, "%s", S.lang ? k_lang_name[S.lang] : "Automatic"); break;
-    case T_FF: snprintf(v, (size_t)n, "%dx", g_t_ff); break;
-    case T_MOUSE: snprintf(v, (size_t)n, "%s", gfx_mouse() ? "On" : "Off"); break;
-    case T_FASTM: snprintf(v, (size_t)n, "%s", gfx_fast_menus() ? "On" : "Off"); break;
-    case T_SAVE: { static const char *const st[5] = {"", "Saving...", "Saving...", "Saved", "Not possible here"}; const int k = tomo_save_state(); snprintf(v, (size_t)n, "%s", st[k >= 0 && k < 5 ? k : 0]); break; }
+    case T_STATS: snprintf(v, (size_t)n, "%s", S.stats ? "S\xC3\xAC" : "No"); break;
+    case T_FASTM: snprintf(v, (size_t)n, "%s", gfx_fast_menus() ? "S\xC3\xAC" : "No"); break;
+    case T_FF: snprintf(v, (size_t)n, "%d\xC3\x97", g_t_ff); break;
+    case T_VOLUME: snprintf(v, (size_t)n, "%d%%", S.volume < 0 ? 100 : S.volume); break;
+    case T_LANG: snprintf(v, (size_t)n, "%s", k_lang_name_it[S.lang]); break;
+    case T_MOUSE: snprintf(v, (size_t)n, "%s", gfx_mouse() ? "S\xC3\xAC" : "No"); break;
+    case T_COPILOT: snprintf(v, (size_t)n, "%s", gfx_copilot() ? "S\xC3\xAC" : "No"); break;
     case T_CTRL: snprintf(v, (size_t)n, "%s", tc_device_name()); break;
+    case T_THEME: snprintf(v, (size_t)n, "%s", k_theme_name[g_t_theme]); break;
+    case T_SAVE: {
+        static const char *const st[5] = {"Salva", "Salvataggio...", "Salvataggio...", "Salvato!", "Non disponibile"};
+        const int k = tomo_save_state();
+        snprintf(v, (size_t)n, "%s", st[k >= 0 && k < 5 ? k : 0]);
+        break;
+    }
+    case T_RESTART: snprintf(v, (size_t)n, "%s", t_restart_needed() ? "Consigliato" : "Riavvia ora"); break;
+    case T_QUIT: snprintf(v, (size_t)n, "Esci"); break;
     default: v[0] = 0;
     }
 }
-static void t_change(int r, int dir) {         /* dir -1 / +1: left / right; A cycles forward */
+static void t_change(int r, int dir) {
     char v[16];
     switch (r) {
+    case T_PRESET: {
+        int cur = t_preset_current();
+        int next = cur == 0 ? (dir > 0 ? 1 : 4) : 1 + ((cur - 1 + dir + 4) % 4);
+        t_apply_preset(next);
+        break;
+    }
     case T_SCREEN: S.window = (display_window_mode() + dir + 3) % 3; display_set_window_mode(S.window); ini("window", k_window[S.window]); break;
     case T_SIZE: S.size = ((S.size < 0 ? 0 : S.size) + dir + N(k_sizes)) % N(k_sizes); display_set_client_size(k_sizes[S.size][0], k_sizes[S.size][1]);
         snprintf(v, sizeof v, "%d", k_sizes[S.size][0]); ini("width", v); snprintf(v, sizeof v, "%d", k_sizes[S.size][1]); ini("height", v); break;
     case T_RES: S.scale = k_res[(t_res_idx() + dir + N(k_res)) % N(k_res)]; snprintf(v, sizeof v, S.scale == (float)(int)S.scale ? "%.1f" : "%.4g", S.scale); ini("resolution_scale", v); break;
     case T_WIDE: g_t_wide = (g_t_wide + dir + N(k_wide)) % N(k_wide); ini("widescreen", k_wide[g_t_wide]); break;
+    case T_ANISO: S.aniso = (S.aniso + dir + N(k_aniso)) % N(k_aniso); ini("anisotropic_filtering", k_aniso[S.aniso]); break;
+    case T_SHARP: if (nvn_renderer_is_vk()) return; g_t_sharp = (g_t_sharp + dir + 4) % 4; gfx_sharpness_set(g_t_sharp); ini("sharpness", k_sharp_ini[g_t_sharp]); break;
+    case T_FXAA: if (nvn_renderer_is_vk()) return; g_t_fxaa = !g_t_fxaa; gfx_fxaa_set(g_t_fxaa); ini("fxaa", k_onoff[g_t_fxaa]); break;
     case T_FPS: g_t_fps = g_t_fps == 60 ? (dir > 0 ? 0 : 30) : g_t_fps == 30 ? (dir > 0 ? 60 : 0) : (dir > 0 ? 30 : 60); ini("frame_rate", !g_t_fps ? "auto" : g_t_fps == 60 ? "60" : "30"); break;
     case T_VSYNC: { int k = 0; for (int i = 0; i < N(k_vsync_order); i++) if (k_vsync_order[i] == S.vsync) k = i;
         S.vsync = k_vsync_order[(k + dir + N(k_vsync_order)) % N(k_vsync_order)]; ini("vsync", k_vsync[S.vsync]); break; }
     case T_RENDER: S.renderer = (S.renderer + dir + N(k_renderer)) % N(k_renderer); ini("renderer", k_renderer[S.renderer]); break;
-    case T_VOLUME: S.volume = (S.volume < 0 ? 100 : S.volume) + dir * 10; S.volume = S.volume < 0 ? 0 : S.volume > 100 ? 100 : S.volume;
+    case T_STATS: apply_stats(!S.stats); break;
+    case T_FASTM: gfx_fast_menus_set(!gfx_fast_menus()); ini("fast_menus", gfx_fast_menus() ? "on" : "off"); break;
+    case T_FF: g_t_ff = 2 + (g_t_ff - 2 + dir + 3) % 3; snprintf(v, sizeof v, "%d", g_t_ff); ini("fast_forward", v); gfx_ff_set(g_t_ff); break;
+    case T_VOLUME: S.volume = (S.volume < 0 ? 100 : S.volume) + dir * 5; S.volume = S.volume < 0 ? 0 : S.volume > 100 ? 100 : S.volume;
         nnaudio_set_volume(S.volume); snprintf(v, sizeof v, "%d", S.volume); ini("volume", v); break;
     case T_LANG: S.lang = (S.lang + dir + N(k_lang)) % N(k_lang); ini("language", k_lang[S.lang]); break;
-    case T_FF: g_t_ff = 2 + (g_t_ff - 2 + dir + 3) % 3; snprintf(v, sizeof v, "%d", g_t_ff); ini("fast_forward", v); gfx_ff_set(g_t_ff); break;
     case T_MOUSE: gfx_mouse_set(!gfx_mouse()); ini("mouse", gfx_mouse() ? "on" : "off"); break;
-    case T_FASTM: gfx_fast_menus_set(!gfx_fast_menus()); ini("fast_menus", gfx_fast_menus() ? "on" : "off"); break;
-    case T_SAVE: if (dir > 0) tomo_save_now(); break;
+    case T_COPILOT: gfx_copilot_set(!gfx_copilot()); ini("copilot", gfx_copilot() ? "on" : "off"); break;
     case T_CTRL: tc_open(); return;
+    case T_THEME: g_t_theme = !g_t_theme; gfx_menu_theme_set(g_t_theme); ini("menu_theme", g_t_theme ? "dark" : "light"); break;
+    case T_SAVE: if (dir > 0) tomo_save_now(); break;
+    case T_RESTART: if (dir > 0) restart_game(); break;
     }
     char now[64]; t_value(r, now, sizeof now);
-    printf("menu: %s = %s%s\n", k_tlabel[r], now, t_changed(r) ? " (at the next start)" : ""); fflush(stdout);
+    printf("menu: %s = %s%s\n", k_tlabel[r], now, t_changed(r) ? " (riavvio)" : ""); fflush(stdout);
 }
 static void t_act(int a) {
-    if (g_t_dlg) {                             /* "Quit Tomodachi Life?": Quit | Cancel */
+    if (g_t_dlg) {
         if (a == A_LEFT || a == A_RIGHT || a == A_UP || a == A_DOWN) g_t_dlg_sel ^= 1;
         else if (a == A_OK && g_t_dlg_sel == 0) exit_game();
         else g_t_dlg = 0;
@@ -1761,30 +1922,41 @@ static void t_act(int a) {
     }
     if (g_t_page == 1) { tc_act(a); return; }
     switch (a) {
-    case A_UP: do g_t_sel = (g_t_sel + T_N - 1) % T_N; while (!t_shown(g_t_sel)); break;
-    case A_DOWN: do g_t_sel = (g_t_sel + 1) % T_N; while (!t_shown(g_t_sel)); break;
-    case A_LEFT: case A_RIGHT: if (g_t_sel != T_QUIT && g_t_sel != T_CTRL && g_t_sel != T_SAVE) t_change(g_t_sel, a == A_LEFT ? -1 : 1); break;
-    case A_OK: if (g_t_sel == T_QUIT) { g_t_dlg = 1; g_t_dlg_sel = 1; }
+    case A_TAB_PREV: g_t_tab = (g_t_tab + TTAB_N - 1) % TTAB_N; t_first_in_tab(g_t_tab); g_t_hl_y = -1.0f; break;
+    case A_TAB_NEXT: g_t_tab = (g_t_tab + 1) % TTAB_N; t_first_in_tab(g_t_tab); g_t_hl_y = -1.0f; break;
+    case A_UP: do g_t_sel = (g_t_sel + T_N - 1) % T_N; while (k_ttab[g_t_sel] != g_t_tab || !t_shown(g_t_sel)); break;
+    case A_DOWN: do g_t_sel = (g_t_sel + 1) % T_N; while (k_ttab[g_t_sel] != g_t_tab || !t_shown(g_t_sel)); break;
+    case A_LEFT: case A_RIGHT:
+        if (g_t_sel != T_QUIT && g_t_sel != T_CTRL && g_t_sel != T_SAVE && g_t_sel != T_RESTART)
+            t_change(g_t_sel, a == A_LEFT ? -1 : 1);
+        break;
+    case A_OK:
+        if (g_t_sel == T_QUIT) { g_t_dlg = 1; g_t_dlg_sel = 1; }
         else if (g_t_sel == T_VOLUME && (S.volume < 0 || S.volume >= 100)) { S.volume = 0; t_change(T_VOLUME, 0); }
         else t_change(g_t_sel, 1);
         break;
     case A_BACK: menu_request_toggle(); break;
     }
 }
-static int t_key_act(int vk) {                 /* a key press -> an action, -1 = not ours */
+static int t_key_act(int vk) {
     switch (vk) {
     case VK_UP: return A_UP; case VK_DOWN: return A_DOWN; case VK_LEFT: return A_LEFT; case VK_RIGHT: return A_RIGHT;
     case VK_RETURN: case VK_SPACE: return A_OK; case VK_ESCAPE: case VK_BACK: return A_BACK;
+    case VK_PRIOR: case 'Q': return A_TAB_PREV; case VK_NEXT: case 'E': return A_TAB_NEXT;
     }
     return -1;
 }
-static void t_pad(uint64_t b, uint64_t down) {  /* the pads: A / B, and the d-pad with the game's repeat when held */
+static void t_pad(uint64_t b, uint64_t down) {
     static ULONGLONG t0, next;
-    if (capturing()) { t0 = 0; return; }         /* the Controls page waits for the button to bind (capture_tick) */
+    if (capturing()) { t0 = 0; return; }
     static const int dirs[4][2] = {{B_UP, A_UP}, {B_DOWN, A_DOWN}, {B_LEFT, A_LEFT}, {B_RIGHT, A_RIGHT}};
     ULONGLONG now = GetTickCount64();
     if (down & BIT(B_A)) t_act(A_OK);
     if (down & BIT(B_B)) t_act(A_BACK);
+    if (!g_t_dlg && g_t_page == 0) {
+        if (down & BIT(B_L)) t_act(A_TAB_PREV);
+        if (down & BIT(B_R)) t_act(A_TAB_NEXT);
+    }
     for (int i = 0; i < 4; i++) {
         if (down & BIT(dirs[i][0])) { t_act(dirs[i][1]); t0 = now; next = now + 400; }
         else if ((b & BIT(dirs[i][0])) && now >= next && t0) { t_act(dirs[i][1]); next = now + 110; }
@@ -1792,20 +1964,18 @@ static void t_pad(uint64_t b, uint64_t down) {  /* the pads: A / B, and the d-pa
     if (!(b & (BIT(B_UP) | BIT(B_DOWN) | BIT(B_LEFT) | BIT(B_RIGHT)))) t0 = 0;
 }
 
-/* ------------------------------------------------------------------ the Controls page of PC Settings (2026-10-30, user: solid
- * remapping in the new menu). Rows: the controller (left / right: every connected pad, then the keyboard), the Switch
- * buttons with what drives each now (in the pad's own names), and "Back to the default". A on a button waits for the
- * new one (6 s; Home or Esc cancels), the same capture as the old Controls page (capture_tick); a pad's binding goes to
- * its [type ...] profile in controllers.ini, so it holds for every controller of that kind. */
-static const int k_tc_target[] = {0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 4, 5, 13, 15, 12, 14};      /* A B X Y L R ZL ZR + - LS RS, d-pad up down left right */
-static const char *const k_tc_label[] = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "+ (Plus)", "- (Minus)", "Left stick click", "Right stick click",
-    "D-pad up", "D-pad down", "D-pad left", "D-pad right"};
+static const int k_tc_target[] = {0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 4, 5, 13, 15, 12, 14};
+static const char *const k_tc_label[] = {
+    "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "+ (Plus)", "- (Minus)",
+    "Levetta sinistra (clic)", "Levetta destra (clic)",
+    "Croce dir. su", "Croce dir. gi\xC3\xB9", "Croce dir. sinistra", "Croce dir. destra"
+};
 enum { TC_DEV = 0, TC_FIRST = 1, TC_RESET = 1 + (int)(sizeof k_tc_target / sizeof k_tc_target[0]), TC_N };
-static int g_tc_sel, g_tc_top, g_tc_dev = -2;     /* g_tc_dev: -2 player 1's pad (or the keyboard), -1 the keyboard, else a pad's index */
+static int g_tc_sel, g_tc_top, g_tc_dev = -2;
 static NnPadDev g_tc_devs[16];
 static int g_tc_ndev;
 static ULONGLONG g_tc_devs_at;
-static const NnPadDev *tc_pad(void) {          /* the pad shown, NULL = the keyboard */
+static const NnPadDev *tc_pad(void) {
     if (GetTickCount64() - g_tc_devs_at > 500) { g_tc_devs_at = GetTickCount64(); g_tc_ndev = nnpad_list(g_tc_devs, 16); }
     if (g_tc_dev == -2) { for (int i = 0; i < g_tc_ndev; i++) if (g_tc_devs[i].player == 0) return &g_tc_devs[i]; return g_tc_ndev ? &g_tc_devs[0] : NULL; }
     for (int i = 0; i < g_tc_ndev; i++) if (g_tc_devs[i].index == g_tc_dev) return &g_tc_devs[i];
@@ -1814,17 +1984,17 @@ static const NnPadDev *tc_pad(void) {          /* the pad shown, NULL = the keyb
 static const char *tc_device_name(void) {
     static char n[96];
     const NnPadDev *d = tc_pad();
-    if (!d) return "Keyboard";
+    if (!d) return "Tastiera";
     snprintf(n, sizeof n, "%s", d->name);
-    if (strlen(n) > 30) strcpy(n + 27, "...");
+    if (strlen(n) > 28) strcpy(n + 25, "...");
     return n;
 }
-static void tc_open(void) { g_t_page = 1; g_tc_sel = TC_DEV; g_tc_top = 0; g_tc_dev = -2; g_tc_devs_at = 0; }
-static const char *tc_word(int type, const char *src) {      /* a source as the pad prints it */
+static void tc_open(void) { g_t_page = 1; g_tc_sel = TC_DEV; g_tc_top = 0; g_tc_dev = -2; g_tc_devs_at = 0; g_t_hl_y = -1.0f; }
+static const char *tc_word(int type, const char *src) {
     static const char *const raw[] = {"south", "east", "west", "north", "leftshoulder", "rightshoulder", "lefttrigger", "righttrigger", "start", "back", "leftstick", "rightstick", "guide", "dpup", "dpdown", "dpleft", "dpright", "touchpad"};
-    static const char *const xbox[] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Menu", "View", "LS", "RS", "Xbox", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Touchpad"};
-    static const char *const ps[] = {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Options", "Create", "L3", "R3", "PS", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Touchpad"};
-    static const char *const sw[] = {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "+", "-", "Left stick", "Right stick", "HOME", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Touchpad"};
+    static const char *const xbox[] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Menu", "View", "LS", "RS", "Xbox", "Su", "Gi\xC3\xB9", "Sinistra", "Destra", "Touchpad"};
+    static const char *const ps[] = {"Croce", "Cerchio", "Quadrato", "Triangolo", "L1", "R1", "L2", "R2", "Options", "Create", "L3", "R3", "PS", "Su", "Gi\xC3\xB9", "Sinistra", "Destra", "Touchpad"};
+    static const char *const sw[] = {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "+", "-", "Levetta SX", "Levetta DX", "HOME", "Su", "Gi\xC3\xB9", "Sinistra", "Destra", "Touchpad"};
     const char *const *w = type == 0 ? xbox : type == 1 ? ps : type == 2 ? sw : NULL;
     for (int i = 0; w && i < N(raw); i++) if (!strncmp(src, raw[i], strlen(raw[i])) && (src[strlen(raw[i])] == 0 || src[strlen(raw[i])] == '+')) return w[i];
     return src;
@@ -1833,31 +2003,31 @@ static void tc_value(int row, char *v, int n) {
     const NnPadDev *d = tc_pad();
     v[0] = 0;
     if (row == TC_DEV) { snprintf(v, (size_t)n, "%s", tc_device_name()); return; }
-    if (row == TC_RESET) return;
+    if (row == TC_RESET) { snprintf(v, (size_t)n, "Ripristina"); return; }
     int target = k_tc_target[row - TC_FIRST];
     if ((d && g_pcap == target) || (!d && g_capture == target)) {
         int left = (int)((CAPTURE_MS - (GetTickCount64() - g_cap_t0)) / 1000) + 1;
-        snprintf(v, (size_t)n, d ? "Press a button... %d" : "Press a key... %d", left);
+        snprintf(v, (size_t)n, d ? "Premi un pulsante... %d" : "Premi un tasto... %d", left);
         return;
     }
     char t[96];
-    if (!d) { nnpad_kb_text(target, t, sizeof t); snprintf(v, (size_t)n, "%s", t[0] ? t : "none"); return; }
+    if (!d) { nnpad_kb_text(target, t, sizeof t); snprintf(v, (size_t)n, "%s", t[0] ? t : "nessuno"); return; }
     nnpad_target_text(d->index, target, t, sizeof t);
-    int o = 0;                                  /* "south, button7" -> "A, button7" */
+    int o = 0;
     for (char *tok = strtok(t, ","); tok && o < n - 1; tok = strtok(NULL, ",")) {
         while (*tok == ' ') tok++;
         o += snprintf(v + o, (size_t)(n - o), "%s%s", o ? ", " : "", tc_word(d->type, tok));
     }
-    if (!o) snprintf(v, (size_t)n, "none");
+    if (!o) snprintf(v, (size_t)n, "nessuno");
 }
 static void tc_act(int a) {
     const NnPadDev *d = tc_pad();
-    if (capturing()) { if (a == A_BACK) capture_cancel("Back"); return; }
+    if (capturing()) { if (a == A_BACK) capture_cancel("Indietro"); return; }
     switch (a) {
     case A_UP: g_tc_sel = (g_tc_sel + TC_N - 1) % TC_N; break;
     case A_DOWN: g_tc_sel = (g_tc_sel + 1) % TC_N; break;
     case A_LEFT: case A_RIGHT:
-        if (g_tc_sel == TC_DEV) {                 /* the next device: every pad, then the keyboard */
+        if (g_tc_sel == TC_DEV) {
             int cur = -1;
             for (int i = 0; i < g_tc_ndev; i++) if (d && g_tc_devs[i].index == d->index) cur = i;
             int k = d ? cur : g_tc_ndev, total = g_tc_ndev + 1;
@@ -1869,7 +2039,7 @@ static void tc_act(int a) {
         if (g_tc_sel == TC_RESET) {
             if (d) { nnpad_profile_reset(d->index, 0); nnpad_profile_reset(d->index, 1); }
             else for (int i = 0; i < 24; i++) nnpad_kb_reset(i);
-            printf("menu: Controls: %s back to the default\n", d ? d->name : "the keyboard"); fflush(stdout);
+            printf("menu: Controlli: %s ripristinato\n", d ? d->name : "Tastiera"); fflush(stdout);
         } else if (g_tc_sel >= TC_FIRST) {
             int target = k_tc_target[g_tc_sel - TC_FIRST];
             g_cap_t0 = GetTickCount64();
@@ -1877,49 +2047,50 @@ static void tc_act(int a) {
             else g_capture = target;
         } else tc_act(A_RIGHT);
         break;
-    case A_BACK: g_t_page = 0; break;
+    case A_BACK: g_t_page = 0; g_t_hl_y = -1.0f; break;
     }
     if (g_tc_sel < g_tc_top) g_tc_top = g_tc_sel;
-    if (g_tc_sel >= g_tc_top + 10) g_tc_top = g_tc_sel - 9;
+    if (g_tc_sel >= g_tc_top + 9) g_tc_top = g_tc_sel - 8;
 }
 
 static ImU32 t_col(uint32_t rgb, float a) { return IM_COL32(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, (int)(a * 255.0f + 0.5f)); }
-static void t_band(ImDrawList *dl, float x0, float x1, float y, float bottom, float amp, float len, float phase, ImU32 c) {
-    const float step = 6.0f;
-    for (float x = x0; x < x1; x += step) {
-        float ya = y + amp * sinf((x + phase) * 6.2832f / len), yb = y + amp * sinf((x + step + phase) * 6.2832f / len);
-        dl->AddQuadFilled(ImVec2(x, ya), ImVec2(x + step + 0.5f, yb), ImVec2(x + step + 0.5f, bottom), ImVec2(x, bottom), c);
-    }
+static void t_text(ImDrawList *dl, ImFont *f, float sz, float x, float cy, float align, ImU32 c, const char *s) {
+    ImVec2 ts = f->CalcTextSizeA(sz, FLT_MAX, 0.0f, s);
+    dl->AddText(f, sz, ImVec2(x - ts.x * align, cy - ts.y * 0.5f), c, s);
 }
-static void t_stripes(ImDrawList *dl, ImVec2 a, ImVec2 b, float u, float phase, ImU32 c) {      /* the chosen card's wavy stripes */
-    for (float y = a.y - 40.0f * u; y < b.y + 60.0f * u; y += 36.0f * u) {
-        ImVec2 pts[50];
-        int n = 0;
-        for (int k = 0; k < 50; k++) {
-            float x = a.x + (b.x - a.x) * (float)k / 49.0f;
-            pts[n++] = ImVec2(x, y - (x - a.x) * 0.10f + 7.0f * u * sinf((x - a.x + phase) * 6.2832f / (70.0f * u)));
+static void t_pill(ImDrawList *dl, ImFont *f, float sz, float cx, float cy, float pad_x, float pad_y, ImU32 bg, ImU32 fg, const char *s) {
+    ImVec2 ts = f->CalcTextSizeA(sz, FLT_MAX, 0.0f, s);
+    float w = ts.x + pad_x * 2.0f, h = ts.y + pad_y * 2.0f;
+    dl->AddRectFilled(ImVec2(cx - w * 0.5f, cy - h * 0.5f), ImVec2(cx + w * 0.5f, cy + h * 0.5f), bg, h * 0.5f);
+    t_text(dl, f, sz, cx, cy, 0.5f, fg, s);
+}
+static void t_sun_moon(ImDrawList *dl, ImVec2 c, float r, int dark, ImU32 col) {
+    if (!dark) {
+        dl->AddCircleFilled(c, r * 0.45f, col, 20);
+        for (int i = 0; i < 8; i++) {
+            float ang = (float)i * 0.785398f;
+            dl->AddLine(ImVec2(c.x + cosf(ang) * r * 0.65f, c.y + sinf(ang) * r * 0.65f),
+                        ImVec2(c.x + cosf(ang) * r * 0.95f, c.y + sinf(ang) * r * 0.95f), col, r * 0.18f);
         }
-        dl->AddPolyline(pts, n, c, 0, 10.0f * u);
+    } else {
+        dl->AddCircleFilled(c, r * 0.72f, col, 24);
+        dl->AddCircleFilled(ImVec2(c.x + r * 0.32f, c.y - r * 0.24f), r * 0.56f, t_col(0x1A2336, 1.0f), 24);
     }
 }
-static void t_card(ImDrawList *dl, ImVec2 a, ImVec2 b, float u, int chosen, float in, double t) {
-    float r = (b.y - a.y) * 0.42f;
-    dl->AddRectFilled(ImVec2(a.x, a.y + 6.0f * u), ImVec2(b.x, b.y + 6.0f * u), t_col(0xE0A800, 0.45f * in), r);      /* the card's edge below */
-    dl->AddRectFilled(a, b, t_col(chosen ? 0xFFE353 : 0xFFFFFF, in), r);
-    if (!chosen) return;
-    dl->PushClipRect(ImVec2(a.x + r * 0.6f, a.y + 4.0f * u), ImVec2(b.x - r * 0.6f, b.y - 4.0f * u), true);
-    t_stripes(dl, a, b, u, (float)t * 30.0f * u, t_col(0xFFF1A8, in));
-    dl->PopClipRect();
-    dl->AddRect(a, b, t_col(0xFED219, in), r, 0, 3.0f * u);
+static void t_toggle(ImDrawList *dl, float rx_end, float cy, float u, int on, float in, const TomoTheme &th) {
+    const float w = 74.0f * u, h = 36.0f * u, x0 = rx_end - w, y0 = cy - h * 0.5f;
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(rx_end, y0 + h), t_col(on ? th.tog_on : th.tog_off, in), h * 0.5f);
+    float kr = h * 0.38f, kx = on ? (rx_end - h * 0.5f) : (x0 + h * 0.5f);
+    dl->AddCircleFilled(ImVec2(kx, cy), kr, t_col(th.tog_knob, in), 24);
 }
-extern "C" int nnpad_glyph_style(void);         /* nnpad_sdl.c: 1 = PlayStation symbols (as nnfontll.c draws them in the game) */
-static void t_glyph(ImDrawList *dl, ImVec2 p, float sz, int which, ImU32 c) {      /* a button of the game's key font (0 A, 1 B) */
-    if (nnpad_glyph_style() == 1) {             /* PlayStation: cross (A), circle (B) in the icon's disc */
-        ImVec2 m(p.x + sz * 0.5f, p.y + sz * 0.55f);
-        float r = sz * 0.42f;
+extern "C" int nnpad_glyph_style(void);
+static void t_glyph(ImDrawList *dl, ImVec2 p, float sz, int which, ImU32 c) {
+    if (nnpad_glyph_style() == 1) {
+        ImVec2 m(p.x + sz * 0.5f, p.y + sz * 0.52f);
+        float r = sz * 0.40f;
         dl->AddCircleFilled(m, r, c);
-        if (which == 0) { float a = r * 0.42f; dl->AddLine(ImVec2(m.x - a, m.y - a), ImVec2(m.x + a, m.y + a), IM_COL32_WHITE, r * 0.2f); dl->AddLine(ImVec2(m.x - a, m.y + a), ImVec2(m.x + a, m.y - a), IM_COL32_WHITE, r * 0.2f); }
-        else dl->AddCircle(m, r * 0.41f, IM_COL32_WHITE, 32, r * 0.18f);
+        if (which == 0) { float a = r * 0.42f; dl->AddLine(ImVec2(m.x - a, m.y - a), ImVec2(m.x + a, m.y + a), IM_COL32_WHITE, r * 0.22f); dl->AddLine(ImVec2(m.x - a, m.y + a), ImVec2(m.x + a, m.y - a), IM_COL32_WHITE, r * 0.22f); }
+        else dl->AddCircle(m, r * 0.40f, IM_COL32_WHITE, 28, r * 0.18f);
         return;
     }
     if (g_have_keys) {
@@ -1927,117 +2098,281 @@ static void t_glyph(ImDrawList *dl, ImVec2 p, float sz, int which, ImU32 c) {   
         char s[4] = {(char)(0xE0 | cp >> 12), (char)(0x80 | (cp >> 6 & 63)), (char)(0x80 | (cp & 63)), 0};
         dl->AddText(g_ft_row, sz, p, c, s);
     } else {
-        dl->AddCircleFilled(ImVec2(p.x + sz * 0.5f, p.y + sz * 0.55f), sz * 0.42f, c);
-        dl->AddText(g_ft_small, sz * 0.6f, ImVec2(p.x + sz * 0.32f, p.y + sz * 0.25f), IM_COL32_WHITE, which ? "B" : "A");
+        dl->AddCircleFilled(ImVec2(p.x + sz * 0.5f, p.y + sz * 0.52f), sz * 0.40f, c);
+        dl->AddText(g_ft_small, sz * 0.58f, ImVec2(p.x + sz * 0.33f, p.y + sz * 0.22f), IM_COL32_WHITE, which ? "B" : "A");
     }
 }
-static void t_text(ImDrawList *dl, ImFont *f, float sz, float x, float cy, float align, ImU32 c, const char *s) {      /* align 0 left, 0.5 centre, 1 right */
-    ImVec2 ts = f->CalcTextSizeA(sz, FLT_MAX, 0.0f, s);
-    dl->AddText(f, sz, ImVec2(x - ts.x * align, cy - ts.y * 0.5f), c, s);
-}
+
 static void draw_tomo(void) {
     ImGuiIO &io = ImGui::GetIO();
     ImDrawList *dl = ImGui::GetForegroundDrawList();
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     float bw = W, bh = W * 9.0f / 16.0f;
     if (bh > H) { bh = H; bw = H * 16.0f / 9.0f; }
-    const float bx = (W - bw) * 0.5f, by = (H - bh) * 0.5f, u = bh / 1080.0f;      /* the 16:9 page in the middle; the yellow fills the rest */
+    const float bx = (W - bw) * 0.5f, by = (H - bh) * 0.5f, u = bh / 1080.0f;
     const double t = ImGui::GetTime();
-    if (g_t_opened) { g_t_open_t = t; g_t_opened = 0; }
-    float in = (float)((t - g_t_open_t) / 0.15);
-    in = in > 1.0f ? 1.0f : in;
-    const float rise = (1.0f - in) * 30.0f * u;
+    if (g_t_opened) { g_t_open_t = t; g_t_opened = 0; g_t_hl_y = -1.0f; }
+    float raw_in = (float)((t - g_t_open_t) / 0.16);
+    raw_in = raw_in < 0.0f ? 0.0f : raw_in > 1.0f ? 1.0f : raw_in;
+    const float in = 1.0f - (1.0f - raw_in) * (1.0f - raw_in) * (1.0f - raw_in);
+    const float rise = (1.0f - in) * 24.0f * u;
     const ImVec2 m = io.MousePos;
     const bool moved = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f, click = ImGui::IsMouseClicked(0);
-    if (io.MouseWheel != 0.0f) t_act(io.MouseWheel > 0 ? A_UP : A_DOWN);
+    if (io.MouseWheel != 0.0f && !g_t_dlg) t_act(io.MouseWheel > 0 ? A_UP : A_DOWN);
     if (ImGui::IsMouseClicked(1)) t_act(A_BACK);
 
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), t_col(0xFFC100, in));
-    t_band(dl, 0, W, by + 870.0f * u, H, 14.0f * u, 640.0f * u, (float)t * 25.0f * u, t_col(0xFFD05A, in));
-    t_text(dl, g_ft_title, 54.0f * u, bx + bw * 0.5f, by + 92.0f * u + rise, 0.5f, t_col(NAVY, in), g_t_page == 1 ? "Controls" : "PC Settings");
+    const TomoTheme th = tomo_theme();
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), t_col(th.scrim, th.scrim_a * in));
 
-    int shown_rows = 0;
-    for (int r = 0; r < T_N; r++) shown_rows += t_shown(r);
-    const int nrows = g_t_page == 1 ? 10 : shown_rows;
-    const float pitch = (nrows * 76.0f > 840.0f ? 840.0f / (float)nrows : 76.0f) * u;      /* 11 rows of 76, more rows closer */
-    const float rw = 1180.0f * u, gap = 10.0f * u, rh = pitch - gap, rx = bx + (bw - rw) * 0.5f, ry0 = by + 160.0f * u + rise;
-    int pending = 0;
-    if (g_t_page == 1) {                       /* the Controls page */
+    const float mw = 1360.0f * u, mh = 940.0f * u;
+    const float mx0 = bx + (bw - mw) * 0.5f, my0 = by + (bh - mh) * 0.5f + rise;
+    const float mx1 = mx0 + mw, my1 = my0 + mh, mr = 28.0f * u;
+
+    /* Modal shadow + container */
+    dl->AddRectFilled(ImVec2(mx0, my0 + 10.0f * u), ImVec2(mx1, my1 + 10.0f * u), t_col(th.card_shadow, (g_t_theme ? 0.45f : 0.22f) * in), mr);
+    dl->AddRectFilled(ImVec2(mx0, my0), ImVec2(mx1, my1), t_col(th.modal_bg, in), mr);
+    dl->AddRect(ImVec2(mx0, my0), ImVec2(mx1, my1), t_col(th.modal_border, in), mr, 0, 2.0f * u);
+
+    /* Header */
+    const float hh = g_t_page == 1 ? 94.0f * u : 154.0f * u;
+    dl->AddRectFilled(ImVec2(mx0, my0), ImVec2(mx1, my0 + hh), t_col(th.header_bg, in), mr, ImDrawFlags_RoundCornersTop);
+    dl->AddLine(ImVec2(mx0, my0 + hh), ImVec2(mx1, my0 + hh), t_col(th.header_div, in), 2.0f * u);
+
+    /* Title + badge + Theme pill */
+    t_pill(dl, g_ft_small, 21.0f * u, mx0 + 72.0f * u, my0 + 44.0f * u, 14.0f * u, 5.0f * u,
+           t_col(th.tab_act_bg, in), t_col(th.tab_act_ink, in), g_t_page == 1 ? "PAD" : "PC");
+    t_text(dl, g_ft_title, 40.0f * u, mx0 + 118.0f * u, my0 + 44.0f * u, 0.0f, t_col(th.ink, in),
+           g_t_page == 1 ? "Configura controlli" : "Impostazioni PC");
+
+    const ImVec2 th_a(mx1 - 210.0f * u, my0 + 22.0f * u), th_b(mx1 - 36.0f * u, my0 + 66.0f * u);
+    const bool th_over = !g_t_dlg && m.x >= th_a.x && m.x < th_b.x && m.y >= th_a.y && m.y < th_b.y;
+    dl->AddRectFilled(th_a, th_b, t_col(th_over ? th.row_act_bg : th.tab_bg, in), 22.0f * u);
+    dl->AddRect(th_a, th_b, t_col(th_over ? th.row_act_border : th.row_border, in), 22.0f * u, 0, 1.5f * u);
+    t_sun_moon(dl, ImVec2(th_a.x + 26.0f * u, (th_a.y + th_b.y) * 0.5f), 13.0f * u, g_t_theme, t_col(th.ink, in));
+    t_text(dl, g_ft_small, 23.0f * u, th_a.x + 48.0f * u, (th_a.y + th_b.y) * 0.5f, 0.0f, t_col(th.ink, in), g_t_theme ? "Notte" : "Giorno");
+    if (th_over && click) t_change(T_THEME, 1);
+
+    /* Category tabs on page 0 */
+    if (g_t_page == 0) {
+        const float tx0 = mx0 + 44.0f * u, tw_all = mw - 88.0f * u, ty0 = my0 + 88.0f * u, th_h = 48.0f * u;
+        const float gap_t = 14.0f * u, tab_w = (tw_all - gap_t * (TTAB_N - 1)) / (float)TTAB_N;
+        for (int tb = 0; tb < TTAB_N; tb++) {
+            ImVec2 ta(tx0 + (float)tb * (tab_w + gap_t), ty0), tb_r(ta.x + tab_w, ty0 + th_h);
+            const bool active = tb == g_t_tab;
+            const bool over = !g_t_dlg && m.x >= ta.x && m.x < tb_r.x && m.y >= ta.y && m.y < tb_r.y;
+            if (active) {
+                dl->AddRectFilled(ImVec2(ta.x, ta.y + 3.0f * u), ImVec2(tb_r.x, tb_r.y + 3.0f * u), t_col(th.card_shadow, 0.16f * in), 16.0f * u);
+                dl->AddRectFilled(ta, tb_r, t_col(th.tab_act_bg, in), 16.0f * u);
+            } else {
+                dl->AddRectFilled(ta, tb_r, t_col(over ? th.row_act_bg : th.tab_bg, in), 16.0f * u);
+                if (over) dl->AddRect(ta, tb_r, t_col(th.row_act_border, in), 16.0f * u, 0, 1.5f * u);
+            }
+            t_text(dl, g_ft_small, 26.0f * u, (ta.x + tb_r.x) * 0.5f, (ta.y + tb_r.y) * 0.5f, 0.5f,
+                   t_col(active ? th.tab_act_ink : th.ink_sub, in), k_tab_name[tb]);
+            if (over && click && !active) { g_t_tab = tb; t_first_in_tab(tb); g_t_hl_y = -1.0f; }
+        }
+    }
+
+    const float rx = mx0 + 44.0f * u, rw = mw - 88.0f * u;
+    const float body_y0 = my0 + hh + 20.0f * u;
+    const float footer_h = 114.0f * u;
+    const float footer_y = my1 - footer_h;
+
+    if (g_t_page == 1) {
+        const int nrows = 9;
+        const float pitch = 68.0f * u, rh = 58.0f * u;
         for (int r = 0; r < nrows && g_tc_top + r < TC_N; r++) {
             const int row = g_tc_top + r;
-            ImVec2 a(rx, ry0 + (float)r * pitch), b(rx + rw, ry0 + (float)r * pitch + rh);
+            ImVec2 a(rx, body_y0 + (float)r * pitch), b(rx + rw, body_y0 + (float)r * pitch + rh);
             const bool over = m.x >= a.x && m.x < b.x && m.y >= a.y && m.y < b.y;
             if (over && moved && !capturing()) g_tc_sel = row;
             const int chosen = row == g_tc_sel;
-            t_card(dl, a, b, u, chosen, in, t);
+            dl->AddRectFilled(a, b, t_col(chosen ? th.row_act_bg : th.row_bg, in), 15.0f * u);
+            dl->AddRect(a, b, t_col(chosen ? th.row_act_border : th.row_border, in), 15.0f * u, 0, chosen ? 2.0f * u : 1.2f * u);
+            if (chosen) dl->AddRectFilled(ImVec2(a.x + 8.0f * u, a.y + 10.0f * u), ImVec2(a.x + 14.0f * u, b.y - 10.0f * u), t_col(th.row_accent, in), 3.0f * u);
             const float cy = (a.y + b.y) * 0.5f;
-            t_text(dl, g_ft_row, 36.0f * u, a.x + 44.0f * u, cy, 0.0f, t_col(NAVY, in), row == TC_DEV ? "Controller" : row == TC_RESET ? "Back to the default" : k_tc_label[row - TC_FIRST]);
+            t_text(dl, g_ft_row, 28.0f * u, a.x + 32.0f * u, cy, 0.0f, t_col(row == TC_RESET ? th.danger : th.ink, in),
+                   row == TC_DEV ? "Dispositivo" : row == TC_RESET ? "Ripristina predefiniti" : k_tc_label[row - TC_FIRST]);
             char v[96];
             tc_value(row, v, sizeof v);
-            const float vx = b.x - 90.0f * u, vw = g_ft_row->CalcTextSizeA(36.0f * u, FLT_MAX, 0.0f, v).x;
-            t_text(dl, g_ft_row, 36.0f * u, vx, cy, 1.0f, t_col(NAVY, in), v);
+            const float vx = b.x - 56.0f * u, vw = g_ft_row->CalcTextSizeA(27.0f * u, FLT_MAX, 0.0f, v).x;
+            t_text(dl, g_ft_row, 27.0f * u, vx, cy, 1.0f, t_col(th.ink, in), v);
             if (chosen && row == TC_DEV) {
-                const float s2 = 13.0f * u, lx = vx - vw - 34.0f * u, rx2 = vx + 34.0f * u;
-                dl->AddTriangleFilled(ImVec2(lx - s2, cy), ImVec2(lx + s2 * 0.8f, cy - s2), ImVec2(lx + s2 * 0.8f, cy + s2), t_col(NAVY, in));
-                dl->AddTriangleFilled(ImVec2(rx2 + s2, cy), ImVec2(rx2 - s2 * 0.8f, cy - s2), ImVec2(rx2 - s2 * 0.8f, cy + s2), t_col(NAVY, in));
+                const float s2 = 10.0f * u, lx = vx - vw - 26.0f * u, rx2 = vx + 24.0f * u;
+                dl->AddTriangleFilled(ImVec2(lx - s2, cy), ImVec2(lx + s2 * 0.7f, cy - s2), ImVec2(lx + s2 * 0.7f, cy + s2), t_col(th.ink, in));
+                dl->AddTriangleFilled(ImVec2(rx2 + s2, cy), ImVec2(rx2 - s2 * 0.7f, cy - s2), ImVec2(rx2 - s2 * 0.7f, cy + s2), t_col(th.ink, in));
             }
-            if (over && click && !capturing()) { g_tc_sel = row; tc_act(row == TC_DEV ? (m.x < vx - vw - 10.0f * u ? A_LEFT : A_RIGHT) : A_OK); }
+            if (over && click && !capturing()) { g_tc_sel = row; tc_act(row == TC_DEV ? (m.x < vx - vw - 8.0f * u ? A_LEFT : A_RIGHT) : A_OK); }
         }
-        if (g_tc_top > 0) dl->AddTriangleFilled(ImVec2(bx + bw * 0.5f, ry0 - 26.0f * u), ImVec2(bx + bw * 0.5f - 16.0f * u, ry0 - 10.0f * u), ImVec2(bx + bw * 0.5f + 16.0f * u, ry0 - 10.0f * u), t_col(NAVY, in));
-        if (g_tc_top + nrows < TC_N) { const float yb = ry0 + nrows * pitch; dl->AddTriangleFilled(ImVec2(bx + bw * 0.5f, yb + 10.0f * u), ImVec2(bx + bw * 0.5f - 16.0f * u, yb - 6.0f * u), ImVec2(bx + bw * 0.5f + 16.0f * u, yb - 6.0f * u), t_col(NAVY, in)); }
-    }
-    for (int r = 0, row = 0; r < T_N && g_t_page == 0; r++) {
-        if (!t_shown(r)) continue;
-        const float rowy = ry0 + (float)row++ * pitch;
-        ImVec2 a(rx, rowy), b(rx + rw, rowy + rh);
-        const bool over = !g_t_dlg && m.x >= a.x && m.x < b.x && m.y >= a.y && m.y < b.y;
-        if (over && moved) g_t_sel = r;
-        const int chosen = r == g_t_sel && !g_t_dlg;
-        t_card(dl, a, b, u, chosen, in, t);
-        const float cy = (a.y + b.y) * 0.5f;
-        t_text(dl, g_ft_row, 38.0f * u, a.x + 44.0f * u, cy, 0.0f, t_col(NAVY, in), k_tlabel[r]);
-        if (r == T_QUIT) { if (over && click) t_act(A_OK); continue; }
-        char v[64];
-        t_value(r, v, sizeof v);
-        if (t_changed(r)) { strcat(v, " *"); pending = 1; }
-        const float vx = b.x - 90.0f * u, vw = g_ft_row->CalcTextSizeA(38.0f * u, FLT_MAX, 0.0f, v).x;
-        t_text(dl, g_ft_row, 38.0f * u, vx, cy, 1.0f, t_col(NAVY, in), v);
-        if (chosen) {                          /* the game's arrows either side of a value that changes */
-            const float s = 13.0f * u, lx = vx - vw - 34.0f * u, rx2 = vx + 34.0f * u;
-            dl->AddTriangleFilled(ImVec2(lx - s, cy), ImVec2(lx + s * 0.8f, cy - s), ImVec2(lx + s * 0.8f, cy + s), t_col(NAVY, in));
-            dl->AddTriangleFilled(ImVec2(rx2 + s, cy), ImVec2(rx2 - s * 0.8f, cy - s), ImVec2(rx2 - s * 0.8f, cy + s), t_col(NAVY, in));
-        }
-        if (over && click) t_change(r, m.x < vx - vw - 10.0f * u && m.x > vx - vw - 70.0f * u ? -1 : 1);      /* the left arrow goes back, the rest forward */
-    }
-    const float fy = by + 1010.0f * u;
-    t_glyph(dl, ImVec2(bx + 40.0f * u, fy - 26.0f * u), 52.0f * u, 1, t_col(NAVY, in));
-    t_text(dl, g_ft_small, 30.0f * u, bx + 100.0f * u, fy, 0.0f, t_col(NAVY, in), "Back");
-    t_glyph(dl, ImVec2(bx + bw - 250.0f * u, fy - 26.0f * u), 52.0f * u, 0, t_col(NAVY, in));
-    t_text(dl, g_ft_small, 30.0f * u, bx + bw - 190.0f * u, fy, 0.0f, t_col(NAVY, in), g_t_page == 1 && g_tc_sel >= TC_FIRST && g_tc_sel < TC_RESET ? "Rebind" : "Change");
-    if (g_t_page == 1 && capturing()) t_text(dl, g_ft_small, 28.0f * u, bx + bw * 0.5f, fy, 0.5f, t_col(NAVY, 0.8f * in), "Press the new button, or HOME / Esc to cancel.");
-    else if (g_t_page == 1) t_text(dl, g_ft_small, 28.0f * u, bx + bw * 0.5f, fy, 0.5f, t_col(NAVY, 0.8f * in), "Saved for every controller of this kind.");
-    if (pending) t_text(dl, g_ft_small, 28.0f * u, bx + bw * 0.5f, fy, 0.5f, t_col(NAVY, 0.8f * in), "* Takes effect the next time you start the game.");
+        if (g_tc_top > 0) dl->AddTriangleFilled(ImVec2(mx0 + mw * 0.5f, body_y0 - 14.0f * u), ImVec2(mx0 + mw * 0.5f - 12.0f * u, body_y0 - 3.0f * u), ImVec2(mx0 + mw * 0.5f + 12.0f * u, body_y0 - 3.0f * u), t_col(th.ink_sub, in));
+        if (g_tc_top + nrows < TC_N) { const float yb = body_y0 + (float)nrows * pitch; dl->AddTriangleFilled(ImVec2(mx0 + mw * 0.5f, yb + 4.0f * u), ImVec2(mx0 + mw * 0.5f - 12.0f * u, yb - 7.0f * u), ImVec2(mx0 + mw * 0.5f + 12.0f * u, yb - 7.0f * u), t_col(th.ink_sub, in)); }
+    } else {
+        /* Collect rows in current tab */
+        int rows[T_N], nr = 0;
+        for (int r = 0; r < T_N; r++) if (k_ttab[r] == g_t_tab && t_shown(r)) rows[nr++] = r;
+        const float pitch = nr > 6 ? 72.0f * u : 78.0f * u;
+        const float rh = pitch - 10.0f * u;
 
-    if (g_t_dlg) {                             /* the game's dialog: a white box, two choices */
-        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 90));
-        const ImVec2 a(bx + bw * 0.5f - 470.0f * u, by + 330.0f * u), b(bx + bw * 0.5f + 470.0f * u, by + 750.0f * u);
-        dl->AddRectFilled(ImVec2(a.x, a.y + 8.0f * u), ImVec2(b.x, b.y + 8.0f * u), IM_COL32(0, 0, 0, 50), 48.0f * u);
-        dl->AddRectFilled(a, b, IM_COL32_WHITE, 48.0f * u);
-        t_text(dl, g_ft_title, 46.0f * u, bx + bw * 0.5f, a.y + 95.0f * u, 0.5f, t_col(NAVY, 1), "Quit Tomodachi Life?");
-        t_text(dl, g_ft_small, 30.0f * u, bx + bw * 0.5f, a.y + 170.0f * u, 0.5f, t_col(NAVY, 1), "Anything you haven't saved will be lost.");
+        /* Smoothly glide highlight Y */
+        float target_y = body_y0;
+        for (int i = 0; i < nr; i++) if (rows[i] == g_t_sel) target_y = body_y0 + (float)i * pitch;
+        if (g_t_hl_y < 0.0f) g_t_hl_y = target_y;
+        else g_t_hl_y += (target_y - g_t_hl_y) * (1.0f - expf(-io.DeltaTime * 22.0f));
+
+        /* Pass 1: row backgrounds */
+        for (int i = 0; i < nr; i++) {
+            const int r = rows[i];
+            ImVec2 a(rx, body_y0 + (float)i * pitch), b(rx + rw, body_y0 + (float)i * pitch + rh);
+            const bool over = !g_t_dlg && m.x >= a.x && m.x < b.x && m.y >= a.y && m.y < b.y;
+            if (over && moved) g_t_sel = r;
+            dl->AddRectFilled(a, b, t_col(th.row_bg, in), 16.0f * u);
+            dl->AddRect(a, b, t_col(th.row_border, in), 16.0f * u, 0, 1.3f * u);
+        }
+        /* Pass 2: smoothly animated active card */
+        if (!g_t_dlg && nr > 0) {
+            ImVec2 ha(rx, g_t_hl_y), hb(rx + rw, g_t_hl_y + rh);
+            dl->AddRectFilled(ha, hb, t_col(th.row_act_bg, in), 16.0f * u);
+            dl->AddRect(ha, hb, t_col(th.row_act_border, in), 16.0f * u, 0, 2.2f * u);
+            dl->AddRectFilled(ImVec2(ha.x + 9.0f * u, ha.y + 11.0f * u), ImVec2(ha.x + 15.0f * u, hb.y - 11.0f * u), t_col(th.row_accent, in), 3.0f * u);
+        }
+        /* Pass 3: labels, controls, badges, clicks */
+        for (int i = 0; i < nr; i++) {
+            const int r = rows[i];
+            ImVec2 a(rx, body_y0 + (float)i * pitch), b(rx + rw, body_y0 + (float)i * pitch + rh);
+            const bool over = !g_t_dlg && m.x >= a.x && m.x < b.x && m.y >= a.y && m.y < b.y;
+            const int chosen = r == g_t_sel && !g_t_dlg;
+            const float cy = (a.y + b.y) * 0.5f;
+            const bool gl_only_disabled = (r == T_SHARP || r == T_FXAA) && nvn_renderer_is_vk();
+            const uint32_t lbl_col = r == T_QUIT ? th.danger : gl_only_disabled ? th.ink_sub : th.ink;
+            t_text(dl, g_ft_row, 29.0f * u, a.x + 34.0f * u, cy, 0.0f, t_col(lbl_col, in), k_tlabel[r]);
+
+            char v[64];
+            t_value(r, v, sizeof v);
+            const float vx = b.x - 58.0f * u;
+
+            if (t_is_toggle(r) && !gl_only_disabled) {
+                t_toggle(dl, b.x - 32.0f * u, cy, u, t_toggle_val(r), in, th);
+                t_text(dl, g_ft_small, 23.0f * u, b.x - 122.0f * u, cy, 1.0f, t_col(th.ink_sub, in), v);
+                if (over && click) t_change(r, 1);
+            } else if (r == T_VOLUME) {
+                const int vol = S.volume < 0 ? 100 : S.volume;
+                const float bw_bar = 180.0f * u, bh_bar = 12.0f * u, bx_bar = b.x - 154.0f * u - bw_bar;
+                dl->AddRectFilled(ImVec2(bx_bar, cy - bh_bar * 0.5f), ImVec2(bx_bar + bw_bar, cy + bh_bar * 0.5f), t_col(th.tog_off, in), bh_bar * 0.5f);
+                if (vol > 0) dl->AddRectFilled(ImVec2(bx_bar, cy - bh_bar * 0.5f), ImVec2(bx_bar + bw_bar * ((float)vol / 100.0f), cy + bh_bar * 0.5f), t_col(th.tog_on, in), bh_bar * 0.5f);
+                t_text(dl, g_ft_row, 28.0f * u, vx, cy, 1.0f, t_col(th.ink, in), v);
+                if (chosen) {
+                    const float s = 10.0f * u, lx = bx_bar - 22.0f * u, rx2 = vx + 26.0f * u;
+                    dl->AddTriangleFilled(ImVec2(lx - s, cy), ImVec2(lx + s * 0.7f, cy - s), ImVec2(lx + s * 0.7f, cy + s), t_col(th.ink, in));
+                    dl->AddTriangleFilled(ImVec2(rx2 + s, cy), ImVec2(rx2 - s * 0.7f, cy - s), ImVec2(rx2 - s * 0.7f, cy + s), t_col(th.ink, in));
+                }
+                if (over && click) t_change(r, m.x < bx_bar + bw_bar * 0.5f ? -1 : 1);
+            } else if (r == T_SAVE || r == T_RESTART || r == T_QUIT || r == T_CTRL) {
+                if (r == T_SAVE) {
+                    const int st = tomo_save_state();
+                    uint32_t bg = st == 3 ? th.badge_ok_bg : (st == 1 || st == 2) ? th.badge_rst_bg : th.tab_bg;
+                    uint32_t fg = st == 3 ? th.badge_ok_fg : (st == 1 || st == 2) ? th.badge_rst_fg : th.ink;
+                    t_pill(dl, g_ft_small, 23.0f * u, b.x - 104.0f * u, cy, 18.0f * u, 6.0f * u, t_col(bg, in), t_col(fg, in), v);
+                } else if (r == T_RESTART) {
+                    const int rec = t_restart_needed();
+                    t_pill(dl, g_ft_small, 23.0f * u, b.x - 112.0f * u, cy, 18.0f * u, 6.0f * u,
+                           t_col(rec ? th.badge_rst_bg : th.tab_bg, in), t_col(rec ? th.badge_rst_fg : th.ink, in), v);
+                } else if (r == T_QUIT) {
+                    t_pill(dl, g_ft_small, 23.0f * u, b.x - 86.0f * u, cy, 18.0f * u, 6.0f * u,
+                           t_col(chosen ? th.danger : th.tab_bg, in), t_col(chosen ? 0xFFFFFF : th.danger, in), v);
+                } else {
+                    t_text(dl, g_ft_row, 27.0f * u, b.x - 60.0f * u, cy, 1.0f, t_col(th.ink_sub, in), v);
+                    const float ax = b.x - 36.0f * u, s = 9.0f * u;
+                    dl->AddTriangleFilled(ImVec2(ax + s, cy), ImVec2(ax - s * 0.5f, cy - s), ImVec2(ax - s * 0.5f, cy + s), t_col(th.ink, in));
+                }
+                if (over && click) { g_t_sel = r; t_act(A_OK); }
+            } else {
+                const float vw = g_ft_row->CalcTextSizeA(28.0f * u, FLT_MAX, 0.0f, v).x;
+                t_text(dl, g_ft_row, 28.0f * u, vx, cy, 1.0f, t_col(gl_only_disabled ? th.ink_sub : th.ink, in), v);
+                if (t_changed(r)) {
+                    const float bx_p = vx - vw - (chosen ? 96.0f : 62.0f) * u;
+                    t_pill(dl, g_ft_small, 19.0f * u, bx_p, cy, 11.0f * u, 4.0f * u, t_col(th.badge_rst_bg, in), t_col(th.badge_rst_fg, in), "Riavvio");
+                }
+                if (chosen && !gl_only_disabled) {
+                    const float s = 10.0f * u, lx = vx - vw - 26.0f * u, rx2 = vx + 26.0f * u;
+                    dl->AddTriangleFilled(ImVec2(lx - s, cy), ImVec2(lx + s * 0.7f, cy - s), ImVec2(lx + s * 0.7f, cy + s), t_col(th.ink, in));
+                    dl->AddTriangleFilled(ImVec2(rx2 + s, cy), ImVec2(rx2 - s * 0.7f, cy - s), ImVec2(rx2 - s * 0.7f, cy + s), t_col(th.ink, in));
+                }
+                if (over && click && !gl_only_disabled) t_change(r, m.x < vx - vw - 8.0f * u && m.x > vx - vw - 70.0f * u ? -1 : 1);
+            }
+        }
+
+        /* Session summary card inside Partita tab */
+        if (g_t_tab == TTAB_SESSION) {
+            const float iy0 = body_y0 + (float)nr * pitch + 14.0f * u, iy1 = footer_y - 16.0f * u;
+            if (iy1 - iy0 > 120.0f * u) {
+                dl->AddRectFilled(ImVec2(rx, iy0), ImVec2(rx + rw, iy1), t_col(th.tab_bg, in), 18.0f * u);
+                dl->AddRect(ImVec2(rx, iy0), ImVec2(rx + rw, iy1), t_col(th.row_border, in), 18.0f * u, 0, 1.3f * u);
+                t_text(dl, g_ft_small, 25.0f * u, rx + 30.0f * u, iy0 + 32.0f * u, 0.0f, t_col(th.ink, in), "Riepilogo sessione e scorciatoie");
+                NetStats ns; memset(&ns, 0, sizeof ns); net_stats_get(&ns);
+                char info1[160], info2[160];
+                snprintf(info1, sizeof info1, "Renderer attivo: %s   \xC2\xB7   Rete: %s   \xC2\xB7   Finestra: %.0f\xC3\x97%.0f",
+                         nvn_renderer_is_vk() ? "Vulkan" : "OpenGL",
+                         ns.state == NET_CONNECTED ? "Connesso" : ns.state == NET_CONNECTING ? "In connessione" : "Offline",
+                         W, H);
+                snprintf(info2, sizeof info2, "Scorciatoie: F1 Menu PC   \xC2\xB7   F2 Overlay FPS   \xC2\xB7   F11 Schermo intero   \xC2\xB7   Tab Accelera (%d\xC3\x97)", g_t_ff);
+                t_text(dl, g_ft_small, 22.0f * u, rx + 30.0f * u, iy0 + 82.0f * u, 0.0f, t_col(th.ink_sub, in), info1);
+                t_text(dl, g_ft_small, 22.0f * u, rx + 30.0f * u, iy0 + 122.0f * u, 0.0f, t_col(th.ink_sub, in), info2);
+                if (t_restart_needed()) {
+                    t_text(dl, g_ft_small, 22.0f * u, rx + 30.0f * u, iy0 + 164.0f * u, 0.0f, t_col(th.badge_rst_fg, in),
+                           "Alcune opzioni modificate richiedono il riavvio per essere applicate.");
+                }
+            }
+        }
+    }
+
+    /* Footer */
+    dl->AddRectFilled(ImVec2(mx0, footer_y), ImVec2(mx1, my1), t_col(th.footer_bg, in), mr, ImDrawFlags_RoundCornersBottom);
+    dl->AddLine(ImVec2(mx0, footer_y), ImVec2(mx1, footer_y), t_col(th.header_div, in), 1.5f * u);
+
+    const char *help_txt = "";
+    if (g_t_page == 1) {
+        help_txt = capturing() ? "Premi il nuovo pulsante o tasto (HOME / Esc per annullare)." : "I profili vengono salvati automaticamente in config\\controllers.ini.";
+    } else if (g_t_sel >= 0 && g_t_sel < T_N) {
+        help_txt = k_tdesc[g_t_sel];
+    }
+    t_text(dl, g_ft_small, 22.0f * u, mx0 + mw * 0.5f, footer_y + 34.0f * u, 0.5f, t_col(th.ink_sub, in), help_txt);
+
+    const float fy = my1 - 36.0f * u;
+    t_glyph(dl, ImVec2(mx0 + 44.0f * u, fy - 20.0f * u), 40.0f * u, 1, t_col(th.ink, in));
+    t_text(dl, g_ft_small, 24.0f * u, mx0 + 92.0f * u, fy, 0.0f, t_col(th.ink, in), g_t_page == 1 ? "Indietro" : "Chiudi (F1 / Esc)");
+    if (g_t_page == 0) {
+        const char *mid_txt = t_restart_needed() ? "L / R: Cambia scheda   \xC2\xB7   Badge 'Riavvio': effettivo al riavvio" : "L / R o Q / E: Cambia scheda";
+        t_text(dl, g_ft_small, 22.0f * u, mx0 + mw * 0.5f, fy, 0.5f, t_col(th.ink_sub, in), mid_txt);
+    }
+    t_glyph(dl, ImVec2(mx1 - 245.0f * u, fy - 20.0f * u), 40.0f * u, 0, t_col(th.ink, in));
+    t_text(dl, g_ft_small, 24.0f * u, mx1 - 196.0f * u, fy, 0.0f, t_col(th.ink, in),
+           g_t_page == 1 && g_tc_sel >= TC_FIRST && g_tc_sel < TC_RESET ? "Riassegna" : "Modifica / Ok");
+
+    /* Quit confirmation modal */
+    if (g_t_dlg) {
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 115));
+        const ImVec2 da(bx + bw * 0.5f - 430.0f * u, by + 340.0f * u), db(bx + bw * 0.5f + 430.0f * u, by + 730.0f * u);
+        dl->AddRectFilled(ImVec2(da.x, da.y + 10.0f * u), ImVec2(db.x, db.y + 10.0f * u), t_col(th.card_shadow, 0.35f), 32.0f * u);
+        dl->AddRectFilled(da, db, t_col(th.modal_bg, 1.0f), 32.0f * u);
+        dl->AddRect(da, db, t_col(th.modal_border, 1.0f), 32.0f * u, 0, 2.0f * u);
+        t_text(dl, g_ft_title, 40.0f * u, bx + bw * 0.5f, da.y + 88.0f * u, 0.5f, t_col(th.ink, 1.0f), "Uscire da Tomodachi Life?");
+        t_text(dl, g_ft_small, 26.0f * u, bx + bw * 0.5f, da.y + 156.0f * u, 0.5f, t_col(th.ink_sub, 1.0f), "Eventuali progressi non salvati andranno persi.");
         for (int k = 0; k < 2; k++) {
-            ImVec2 p(bx + bw * 0.5f + (k ? 30.0f : -330.0f) * u, a.y + 250.0f * u), q(p.x + 300.0f * u, p.y + 90.0f * u);
+            ImVec2 p(bx + bw * 0.5f + (k ? 24.0f : -314.0f) * u, da.y + 236.0f * u), q(p.x + 290.0f * u, p.y + 84.0f * u);
             const bool over = m.x >= p.x && m.x < q.x && m.y >= p.y && m.y < q.y;
             if (over && moved) g_t_dlg_sel = k;
-            t_card(dl, p, q, u, g_t_dlg_sel == k, 1.0f, t);
-            if (g_t_dlg_sel != k) dl->AddRect(p, q, t_col(0xD8D8D8, 1), (q.y - p.y) * 0.42f, 0, 3.0f * u);
-            t_text(dl, g_ft_row, 38.0f * u, (p.x + q.x) * 0.5f, (p.y + q.y) * 0.5f, 0.5f, t_col(NAVY, 1), k ? "Cancel" : "Quit");
+            const bool sel_k = g_t_dlg_sel == k;
+            uint32_t bg = sel_k ? (k == 0 ? th.danger : th.tab_act_bg) : th.tab_bg;
+            uint32_t fg = sel_k ? (k == 0 ? 0xFFFFFF : th.tab_act_ink) : th.ink;
+            dl->AddRectFilled(p, q, t_col(bg, 1.0f), 20.0f * u);
+            if (!sel_k) dl->AddRect(p, q, t_col(th.row_border, 1.0f), 20.0f * u, 0, 1.5f * u);
+            t_text(dl, g_ft_row, 32.0f * u, (p.x + q.x) * 0.5f, (p.y + q.y) * 0.5f, 0.5f, t_col(fg, 1.0f), k ? "Annulla" : "Esci");
             if (over && click) { g_t_dlg_sel = k; t_act(A_OK); }
         }
     }
 }
 
-/* for a few seconds after the game's first picture, a card in the top-left corner says where PC Settings are */
+/* Startup toast in top-left corner */
 static float t_hint(void) {
     static ULONGLONG t0;
     if (classic()) return 0.0f;
@@ -2051,25 +2386,96 @@ static void draw_hint(float a) {
     float bw = io.DisplaySize.x, bh = bw * 9.0f / 16.0f;
     if (bh > io.DisplaySize.y) { bh = io.DisplaySize.y; bw = bh * 16.0f / 9.0f; }
     const float bx = (io.DisplaySize.x - bw) * 0.5f, by = (io.DisplaySize.y - bh) * 0.5f, u = bh / 1080.0f;
+    const TomoTheme th = tomo_theme();
 #if defined(__ANDROID__)
-    const char *s = "PC Settings: the Back button";
+    const char *s = "Impostazioni PC: tasto Indietro";
 #elif defined(_WIN32)
-    const char *s = "PC Settings: F1 or the HOME button";
+    const char *s = "Impostazioni PC: F1 o tasto HOME";
 #else
-    const char *s = "PC Settings: F1, or hold - and +";      /* (a Steam Deck's HOME button is Steam's) */
+    const char *s = "Impostazioni PC: F1 o tieni premuti - e +";
 #endif
-    const float tw = g_ft_small->CalcTextSizeA(30.0f * u, FLT_MAX, 0.0f, s).x;
-    const ImVec2 p(bx + 40.0f * u, by + 40.0f * u), q(p.x + tw + 64.0f * u, p.y + 68.0f * u);      /* top left: the game's speech bubbles are at the bottom */
-    dl->AddRectFilled(ImVec2(p.x, p.y + 6.0f * u), ImVec2(q.x, q.y + 6.0f * u), t_col(0xE0A800, 0.6f * a), 34.0f * u);
-    dl->AddRectFilled(p, q, t_col(0xFFFFFF, a), 34.0f * u);
-    t_text(dl, g_ft_small, 30.0f * u, p.x + 32.0f * u, (p.y + q.y) * 0.5f, 0.0f, t_col(NAVY, a), s);
+    const float tw = g_ft_small->CalcTextSizeA(26.0f * u, FLT_MAX, 0.0f, s).x;
+    const ImVec2 p(bx + 36.0f * u, by + 36.0f * u), q(p.x + tw + 96.0f * u, p.y + 60.0f * u);
+    dl->AddRectFilled(ImVec2(p.x, p.y + 5.0f * u), ImVec2(q.x, q.y + 5.0f * u), t_col(th.card_shadow, 0.25f * a), 30.0f * u);
+    dl->AddRectFilled(p, q, t_col(th.hint_bg, 0.94f * a), 30.0f * u);
+    dl->AddRect(p, q, t_col(th.row_act_border, a), 30.0f * u, 0, 1.5f * u);
+    t_pill(dl, g_ft_small, 20.0f * u, p.x + 34.0f * u, (p.y + q.y) * 0.5f, 11.0f * u, 4.0f * u, t_col(th.tab_act_bg, a), t_col(th.tab_act_ink, a), "F1");
+    t_text(dl, g_ft_small, 25.0f * u, p.x + 68.0f * u, (p.y + q.y) * 0.5f, 0.0f, t_col(th.ink, a), s);
+}
+
+/* Redesigned F2 stats overlay (with live frametime sparkline) */
+static void draw_stats(void) {
+    float sum = 0.0f;
+    int n = 0;
+    for (int i = 0; i < 120; i++) if (g_ft[i] > 0.0f) { sum += g_ft[i]; n++; }
+    float avg = n ? sum / (float)n : 0.0f;
+    NetStats ns;
+    memset(&ns, 0, sizeof ns);
+    net_stats_get(&ns);
+    static int ra_cfg = -1;
+    if (ra_cfg < 0) { const char *e = getenv("SSBU_RUNAHEAD"); ra_cfg = e ? (e[0] && e[0] != '0') : gfx_runahead(); }
+    if (classic()) { draw_stats_classic(avg, ns, ra_cfg); return; }
+
+    ImGuiIO &io = ImGui::GetIO();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+    const float u = (H < W * 9.0f / 16.0f ? H : W * 9.0f / 16.0f) / 1080.0f;
+    const TomoTheme th = tomo_theme();
+    const bool show_net = (ns.state == NET_CONNECTED || ns.state == NET_CONNECTING);
+
+    const float cw = 264.0f * u, ch = (show_net ? 146.0f : 114.0f) * u;
+    const float x1 = W - 18.0f * u, x0 = x1 - cw, y0 = 18.0f * u, y1 = y0 + ch;
+    dl->AddRectFilled(ImVec2(x0, y0 + 4.0f * u), ImVec2(x1, y1 + 4.0f * u), t_col(th.card_shadow, 0.25f), 16.0f * u);
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), t_col(th.modal_bg, 0.88f), 16.0f * u);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), t_col(th.modal_border, 0.92f), 16.0f * u, 0, 1.5f * u);
+
+    const float fps = avg > 0.0f ? 1000.0f / avg : 0.0f;
+    const uint32_t fps_col = fps >= 55.0f ? th.tog_on : fps >= 28.0f ? 0xF59E0B : th.danger;
+    char fps_s[48], ms_s[32];
+    snprintf(fps_s, sizeof fps_s, "%.0f FPS", fps);
+    snprintf(ms_s, sizeof ms_s, "%.1f ms", avg);
+    t_text(dl, g_ft_row, 26.0f * u, x0 + 16.0f * u, y0 + 24.0f * u, 0.0f, t_col(fps_col, 1.0f), fps_s);
+    t_text(dl, g_ft_small, 20.0f * u, x1 - 62.0f * u, y0 + 24.0f * u, 1.0f, t_col(th.ink_sub, 1.0f), ms_s);
+    t_pill(dl, g_ft_small, 17.0f * u, x1 - 32.0f * u, y0 + 24.0f * u, 8.0f * u, 3.0f * u,
+           t_col(th.tab_act_bg, 1.0f), t_col(th.tab_act_ink, 1.0f), nvn_renderer_is_vk() ? "VK" : "GL");
+
+    /* Frametime sparkline (60 samples, 0..33.3 ms) */
+    const float gx0 = x0 + 16.0f * u, gx1 = x1 - 16.0f * u, gy0 = y0 + 48.0f * u, gy1 = gy0 + 48.0f * u;
+    dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(gx1, gy1), t_col(th.tab_bg, 0.90f), 8.0f * u);
+    const float y16 = gy1 - (16.667f / 33.333f) * (gy1 - gy0);
+    dl->AddLine(ImVec2(gx0 + 4.0f * u, y16), ImVec2(gx1 - 4.0f * u, y16), t_col(th.ink_sub, 0.30f), 1.0f * u);
+    ImVec2 pts[60];
+    int pcnt = 0;
+    for (int k = 0; k < 60; k++) {
+        int idx = (g_ft_pos - 60 + k + 120) % 120;
+        float v = g_ft[idx];
+        if (v <= 0.0f) v = avg > 0.0f ? avg : 16.667f;
+        if (v > 33.333f) v = 33.333f;
+        float px = gx0 + 4.0f * u + ((float)k / 59.0f) * (gx1 - gx0 - 8.0f * u);
+        float py = gy1 - 3.0f * u - (v / 33.333f) * (gy1 - gy0 - 6.0f * u);
+        pts[pcnt++] = ImVec2(px, py);
+    }
+    if (pcnt >= 2) dl->AddPolyline(pts, pcnt, t_col(fps_col, 0.95f), 0, 2.2f * u);
+
+    if (show_net) {
+        char net_s[64];
+        if (ns.state == NET_CONNECTED) {
+            if (ns.ping_ms >= 0) snprintf(net_s, sizeof net_s, "Online (%d) \xC2\xB7 %d ms", ns.players, ns.ping_ms);
+            else snprintf(net_s, sizeof net_s, "Online (%d giocatori)", ns.players);
+        } else {
+            snprintf(net_s, sizeof net_s, "Connessione online...");
+        }
+        uint32_t ncol = ns.state == NET_CONNECTED ? th.tog_on : 0xF59E0B;
+        dl->AddCircleFilled(ImVec2(x0 + 22.0f * u, y0 + 120.0f * u), 5.0f * u, t_col(ncol, 1.0f), 12);
+        t_text(dl, g_ft_small, 20.0f * u, x0 + 34.0f * u, y0 + 120.0f * u, 0.0f, t_col(th.ink, 1.0f), net_s);
+    }
 }
 
 static void set_open(int on) {
     if (on == (g_open != 0)) return;
     if (on) {
-        g_t_sel = 0; g_t_dlg = 0; g_t_opened = 1; g_t_page = 0;
-        while (!t_shown(g_t_sel)) g_t_sel++;
+        g_t_dlg = 0; g_t_opened = 1; g_t_page = 0;
+        t_first_in_tab(g_t_tab);
         InterlockedExchange(&g_open, 1);
         InterlockedExchange(&g_guard, 1);
         g_section_req = g_section;
@@ -2210,11 +2616,11 @@ static void tomo_test_tick(void) {
     case 0: set_open(1); if (getenv("TOMO_MENU_PAGE") && !strcmp(getenv("TOMO_MENU_PAGE"), "controls")) tc_open(); step = 1; step_at = t; break;      /* TOMO_MENU_PAGE=controls: that page */
     case 1: if (t - step_at >= 20) { test_shot("tomo_page"); step = g_t_page == 1 ? 10 : 2; } break;      /* (the Controls page: its picture only) */
     case 10: if (!g_shot_req) { set_open(0); step = -1; } break;
-    case 3: t_act(A_DOWN); t_act(A_DOWN); t_act(A_RIGHT); step = 4; step_at = t; break;
+    case 3: g_t_tab = TTAB_GFX; g_t_sel = T_RES; t_act(A_RIGHT); step = 4; step_at = t; break;
     case 4: if (t - step_at >= 10) { test_shot("tomo_changed"); step = 5; } break;
-    case 6: t_act(A_UP); t_act(A_UP); t_act(A_UP); t_act(A_OK); step = 7; step_at = t; break;      /* Resolution -> up past the top -> Quit */
+    case 6: g_t_tab = TTAB_SESSION; g_t_sel = T_QUIT; t_act(A_OK); step = 7; step_at = t; break;
     case 7: if (t - step_at >= 10) { test_shot("tomo_quit"); step = 8; } break;
-    case 9: t_act(A_BACK); g_t_sel = T_RES; t_act(A_LEFT); t_act(A_BACK);
+    case 9: t_act(A_BACK); g_t_tab = TTAB_GFX; g_t_sel = T_RES; t_act(A_LEFT); t_act(A_BACK);
         printf("menu: test: tomo: dialog closed, resolution back, screen closing\n"); fflush(stdout); step = -1; break;
     case 2: case 5: case 8: if (!g_shot_req) step++; break;
     }

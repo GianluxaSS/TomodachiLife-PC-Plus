@@ -205,7 +205,7 @@ def audit_against(folder, work):
 
 
 # only developer tools import these (tools/debug, tools/lifter/difftest.py, ...): an install never runs them
-DEV_MODULES = {'capstone', 'unicorn', 'numpy', 'flags_local'}
+DEV_MODULES = {'capstone', 'unicorn', 'numpy', 'flags_local', 'zxingcpp'}
 
 
 def undeclared_imports():
@@ -264,8 +264,9 @@ def main():
                                        ('suyu', a.suyu, 'SUYU_ROOT', 'suyu', os.path.join('src', 'core', 'hle', 'service', 'mii', 'types', 'raw_data.cpp'))):
         tools[key] = find([opt, os.environ.get(envv), os.path.join(deps, sub)], lambda d, p=probe: os.path.exists(os.path.join(d, p)))
     newer = find([a.launcher_llvm, os.environ.get('LAUNCHER_LLVM'), r'C:\Program Files\LLVM'], lambda d: os.path.exists(os.path.join(d, 'bin', 'clang.exe')))
-    if not newer:
-        sys.exit('not found: an LLVM for the launcher (--launcher-llvm; its C++17 must suit the MSVC library: clang 20 or newer)')
+    has_msvc = bool(shutil.which('cl.exe') and shutil.which('link.exe'))
+    if not newer and not has_msvc:
+        sys.exit('not found: an LLVM for the launcher (--launcher-llvm; clang 20+) or MSVC cl.exe (vcvars64)')
     imgui = find([a.imgui, os.environ.get('IMGUI_ROOT'), os.path.join(deps, 'imgui')],
                  lambda d: os.path.exists(os.path.join(d, 'imgui.h')) and os.path.exists(os.path.join(d, 'imgui.cpp')))
     if not imgui:
@@ -323,7 +324,7 @@ def main():
     say('  ' + (out.strip().splitlines() or [''])[-1])
     lcx = type('Cx', (), {})()
     lcx.work, lcx.logs = work, os.path.join(build, 'logs')
-    lcx.tools = {'clang': clang, 'launcher_clang': os.path.join(newer, 'bin', 'clang.exe'), 'sdl3': tools['sdl3']}
+    lcx.tools = {'clang': clang, 'launcher_clang': os.path.join(newer, 'bin', 'clang.exe') if newer else None, 'sdl3': tools['sdl3']}
     lcx.run = lambda step, argv, log=None, **kw: run(argv, log or step)
     setup.build_launcher(lcx)
     for f in PACKAGE_FILES:
@@ -368,7 +369,7 @@ def main():
                 '(third_party/stb in the source repository).\n')
     with open(os.path.join(pkg, 'README.txt'), 'w', newline='\r\n') as f:
         f.write('THIS IS NOT THE GAME. To install Tomodachi Life, download Tomodachi-Life-PC-Setup.exe from the Releases of\n'
-                'the TomodachiLife-recomp project on GitHub and run it.\n\n'      # no URL: the owner\'s name trips the audit
+                'the TomodachiLife-PC-Plus project on GitHub and run it.\n\n'      # no URL: the owner\'s name trips the audit
                 'Prebuilt runtime of the Tomodachi Life native port (our own code only; nothing of the game is in it).\n'
                 'scripts/install.py downloads and checks it; scripts/setup.py --runtime <this folder or zip> uses it, and builds\n'
                 'the game DLL from your own dump with LLVM alone. manifest.json lists the files and their SHA-256.\n')

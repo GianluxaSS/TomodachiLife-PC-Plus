@@ -15,6 +15,7 @@
 #include "runtime.h"
 #include "hostrt.h"
 #include "nnpad.h"
+#include "gfx_options.h"
 
 #define A0 (c->x[0])
 #define A1 (c->x[1])
@@ -551,7 +552,7 @@ void nnhid_single_mode(int on) { if (InterlockedExchange(&g_single_mode, on) != 
 static int player_connected(uint32_t id) {
     hid_setup();
     if (id > 7 || !id_supported(id)) return 0;
-    if (g_single_mode && id != 0 && !t_merge) return 0;
+    if ((g_single_mode || gfx_copilot()) && id != 0 && !t_merge) return 0;
     {   /* a GameCube controller needs the game to support its own style or the Pro one it is shown as */
         uint32_t need = STYLE_FULLKEY | (sdl_on() && nnpad_is_gc((int)id) ? STYLE_GC : 0);
         if (!(g_supported_styles & need)) return 0;
@@ -859,7 +860,7 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
         ry = g->ry < -STICK_MAX ? -STICK_MAX : g->ry;
         wired = !g_x[slot].wireless;
     }
-    if (id == 0 && g_single_mode && !t_merge) {              /* single-player mode: the other players' controllers on player 1 */
+    if (id == 0 && (g_single_mode || gfx_copilot()) && !t_merge) {              /* single-player / co-op Co-pilot: merge controllers 2..8 into player 1 */
         uint8_t other[0x30];
         t_merge = 1;
         for (uint32_t k = 1; k < 8; k++) {
@@ -868,8 +869,8 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
             int kx = (int)rd32((uint64_t)(uintptr_t)other + 0x10), ky = (int)rd32((uint64_t)(uintptr_t)other + 0x14);
             int qx = (int)rd32((uint64_t)(uintptr_t)other + 0x18), qy = (int)rd32((uint64_t)(uintptr_t)other + 0x1c);
             buttons |= rd64((uint64_t)(uintptr_t)other + 8);
-            if (!lx && !ly) { lx = kx; ly = ky; }
-            if (!rx && !ry) { rx = qx; ry = qy; }
+            if (abs(lx) < 4000 && abs(ly) < 4000) { lx = kx; ly = ky; }
+            if (abs(rx) < 4000 && abs(ry) < 4000) { rx = qx; ry = qy; }
         }
         t_merge = 0;
     }

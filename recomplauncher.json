@@ -1,0 +1,286 @@
+{
+  "format": 1,
+  "name": "Tomodachi Life: Living the Dream Recompiled",
+  "repo": "GianluxaSS/TomodachiLife-PC-Plus",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Tomodachi Life: Living the Dream (.nsp, .nsz, .xci o cartella)",
+      "help": "Dump dalla tua Nintendo Switch (Title ID 010051F0207B2000). Accetta file immagine oppure una cartella estratta contenente exefs e romfs.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["nsp", "nsz", "xci", "xcz"],
+          "requires": ["prod_keys"]
+        },
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "ids": ["010051F0207B2000"]
+      }
+    },
+    {
+      "id": "update",
+      "role": "update",
+      "optional": true,
+      "label": "Aggiornamento 1.0.4 (opzionale)",
+      "help": "Pacchetto aggiornamento Switch 010051F0207B2800 (.nsp o .nsz).",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["nsp", "nsz"],
+          "requires": ["prod_keys"]
+        }
+      ],
+      "check": {
+        "ids": ["010051F0207B2800"]
+      }
+    },
+    {
+      "id": "prod_keys",
+      "role": "key",
+      "label": "prod.keys Switch",
+      "help": "Chiavi estratte dalla tua console (richieste per file .nsp, .nsz e .xci).",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["keys"]
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["deps/python/python.exe", "python"],
+    "args": [
+      "{install}/scripts/install.py",
+      "--no-gui",
+      "--base={input:game}",
+      "--update={input:update}",
+      "--keys={input:prod_keys}"
+    ],
+    "label": "Compilazione binari nativi e preparazione risorse Tomodachi Life",
+    "done": [
+      "{install}/build/work/tomodachi_native.exe",
+      "{install}/build/work/tomodachi_game.dll"
+    ]
+  },
+  "start": {
+    "program": ["Tomodachi Life.exe", "build/work/TomodachiLauncher.exe"],
+    "args": []
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        { "path": "{install}/build/config/graphics.ini" }
+      ],
+      "ensure": {
+        "window": "windowed",
+        "frame_rate": "60",
+        "resolution_scale": "1.0",
+        "menu_theme": "light"
+      }
+    },
+    {
+      "id": "launcher",
+      "format": "ini",
+      "file": [
+        { "path": "{install}/build/config/launcher.ini" }
+      ]
+    }
+  ],
+  "groups": [
+    { "id": "Grafica", "advanced": false },
+    { "id": "Prestazioni", "advanced": false },
+    { "id": "Gioco e Controlli", "advanced": false },
+    { "id": "Online e Co-op", "advanced": true }
+  ],
+  "settings": [
+    {
+      "id": "window",
+      "label": "Schermo",
+      "group": "Grafica",
+      "choices": [
+        { "label": "Finestra", "set": { "window": "windowed" } },
+        { "label": "Senza bordi", "set": { "window": "borderless" } },
+        { "label": "Schermo intero", "set": { "window": "fullscreen" } }
+      ]
+    },
+    {
+      "id": "resolution_scale",
+      "label": "Risoluzione interna",
+      "group": "Grafica",
+      "help": "Scala di rendering 3D rispetto a 1080p.",
+      "choices": [
+        { "label": "540p (0.5x)", "set": { "resolution_scale": "0.5" } },
+        { "label": "720p (0.67x)", "set": { "resolution_scale": "0.6667" } },
+        { "label": "1080p (1.0x)", "set": { "resolution_scale": "1.0" } },
+        { "label": "1620p (1.5x)", "set": { "resolution_scale": "1.5" } },
+        { "label": "4K (2.0x)", "set": { "resolution_scale": "2.0" } },
+        { "label": "Oltre 4K (3.0x)", "set": { "resolution_scale": "3.0" } }
+      ]
+    },
+    {
+      "id": "anisotropic_filtering",
+      "label": "Filtro anisotropico",
+      "group": "Grafica",
+      "help": "Attivo sia su OpenGL che su Vulkan.",
+      "choices": [
+        { "label": "Gioco", "set": { "anisotropic_filtering": "game" } },
+        { "label": "2x", "set": { "anisotropic_filtering": "2" } },
+        { "label": "4x", "set": { "anisotropic_filtering": "4" } },
+        { "label": "8x", "set": { "anisotropic_filtering": "8" } },
+        { "label": "16x", "set": { "anisotropic_filtering": "16" } }
+      ]
+    },
+    {
+      "id": "sharpness",
+      "label": "Nitidezza (CAS OpenGL)",
+      "group": "Grafica",
+      "choices": [
+        { "label": "Disattivata", "set": { "sharpness": "off" } },
+        { "label": "Leggera", "set": { "sharpness": "low" } },
+        { "label": "Media", "set": { "sharpness": "medium" } },
+        { "label": "Forte", "set": { "sharpness": "high" } }
+      ]
+    },
+    {
+      "id": "fxaa",
+      "label": "Anti-aliasing FXAA (OpenGL)",
+      "group": "Grafica",
+      "choices": [
+        { "label": "Disattivato", "set": { "fxaa": "off" } },
+        { "label": "Attivo", "set": { "fxaa": "on" } }
+      ]
+    },
+    {
+      "id": "widescreen",
+      "label": "Widescreen",
+      "group": "Grafica",
+      "choices": [
+        { "label": "16:9 standard", "set": { "widescreen": "off" } },
+        { "label": "Adatta allo schermo", "set": { "widescreen": "auto" } }
+      ]
+    },
+    {
+      "id": "frame_rate",
+      "label": "Frequenza fotogrammi",
+      "group": "Prestazioni",
+      "choices": [
+        { "label": "60 fps fluidi", "set": { "frame_rate": "60" } },
+        { "label": "Auto (60 / 30 fps)", "set": { "frame_rate": "auto" } },
+        { "label": "30 fps originali", "set": { "frame_rate": "30" } }
+      ]
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer grafico",
+      "group": "Prestazioni",
+      "choices": [
+        { "label": "Automatico (OpenGL NVIDIA / Vulkan)", "set": { "renderer": "auto" } },
+        { "label": "OpenGL", "set": { "renderer": "opengl" } },
+        { "label": "Vulkan", "set": { "renderer": "always_vulkan" } }
+      ]
+    },
+    {
+      "id": "vsync",
+      "label": "Sincronia verticale",
+      "group": "Prestazioni",
+      "choices": [
+        { "label": "Automatica", "set": { "vsync": "auto" } },
+        { "label": "Segui monitor", "set": { "vsync": "display" } },
+        { "label": "Clock stabile 60 Hz", "set": { "vsync": "clock" } },
+        { "label": "Disattivata", "set": { "vsync": "off" } }
+      ]
+    },
+    {
+      "id": "language",
+      "label": "Lingua del gioco",
+      "group": "Gioco e Controlli",
+      "choices": [
+        { "label": "Automatica (Sistema)", "set": { "language": "auto" } },
+        { "label": "Italiano", "set": { "language": "it" } },
+        { "label": "English (US)", "set": { "language": "en-US" } },
+        { "label": "English (UK)", "set": { "language": "en-GB" } },
+        { "label": "Francais", "set": { "language": "fr" } },
+        { "label": "Deutsch", "set": { "language": "de" } },
+        { "label": "Espanol", "set": { "language": "es" } },
+        { "label": "Japanese", "set": { "language": "ja" } }
+      ]
+    },
+    {
+      "id": "mouse",
+      "label": "Controlli mouse",
+      "group": "Gioco e Controlli",
+      "choices": [
+        { "label": "Disattivati", "set": { "mouse": "off" } },
+        { "label": "Attivi", "set": { "mouse": "on" } }
+      ]
+    },
+    {
+      "id": "menu_theme",
+      "label": "Tema Menu F1 e Launcher",
+      "group": "Gioco e Controlli",
+      "choices": [
+        { "label": "Giorno (Chiaro)", "set": { "menu_theme": "light" } },
+        { "label": "Notte (Scuro)", "set": { "menu_theme": "dark" } }
+      ]
+    },
+    {
+      "id": "copilot",
+      "label": "Co-op Co-pilot (2o pad su P1)",
+      "group": "Online e Co-op",
+      "help": "Fonde i comandi del secondo controller con il Giocatore 1 per sessioni locali o Parsec.",
+      "choices": [
+        { "label": "Disattivato", "set": { "copilot": "off" } },
+        { "label": "Attivo", "set": { "copilot": "on" } }
+      ]
+    },
+    {
+      "id": "online_mode",
+      "label": "Modalita rete LDN / Relay",
+      "group": "Online e Co-op",
+      "choices": [
+        { "label": "Disattivata", "set": { "online_mode": "off" } },
+        { "label": "Rete locale / VPN", "set": { "online_mode": "lan" } },
+        { "label": "Host stanza", "set": { "online_mode": "host" } },
+        { "label": "Server Relay dedicato", "set": { "online_mode": "lobby" } }
+      ]
+    }
+  ],
+  "saves": [
+    "{install}/build/userdata"
+  ],
+  "folders": {
+    "game": [
+      { "path": "{install}/build" }
+    ],
+    "logs": [
+      { "path": "{install}/build/logs" }
+    ],
+    "mods": [
+      { "path": "{install}/build/mods" }
+    ],
+    "saves": [
+      { "path": "{install}/build/saves" }
+    ]
+  },
+  "system": {
+    "windows": {
+      "version": "10.0.19041",
+      "graphics": {
+        "opengl": "4.5",
+        "vulkan": "1.2"
+      }
+    }
+  },
+  "exit_codes": {
+    "0": "ok",
+    "1": "Avvio non riuscito o terminato da un software esterno. Controlla build/logs.",
+    "4": "Il gioco ha incontrato un'eccezione fatale. Invia il file di log piu' recente in build/logs."
+  }
+}

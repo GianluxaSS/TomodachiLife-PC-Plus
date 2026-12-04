@@ -110,6 +110,7 @@ TOOLS = {   # checked 2026-10-19: SDL3 equals GitHub's own asset digest; LLVM's 
 # other installer downloads (MIRROR), not on the game's release page: unpacked there by hand it passed for the game.
 # (None, None) until the maintainer has uploaded the package made from this commit and written its hash here; the
 # download is refused when the hash does not match, and setup.py uses the package only with the tree it was built from.
+RUNTIME_MIRROR = 'https://github.com/GianluxaSS/TomodachiLife-PC-Plus/releases/download/v1.1.0/'
 RUNTIME_RELEASE = (MIRROR + 'tomodachi-runtime-94537ac2f4.zip', 'b35960a27179e7f1644a36b5ff80da4604b48a26c8e74575b6331545054d3c4f')
 
 SETUP_STEPS = ['deps', 'stage', 'convert', 'tables', 'lift', 'sdk', 'compile', 'link', 'prepare']

@@ -900,20 +900,43 @@ def launcher_game(cx):
 def build_launcher(cx):
     """TomodachiLauncher.exe and bntx_png.exe (the launcher's logo) when the exe is built here; scripts/make_release.py ships
     them in the runtime package. Optional: without the launcher the game still starts (scripts/run.py)."""
-    clang = cx.tools.get('launcher_clang') or cx.tools['clang']
+    clang = cx.tools.get('launcher_clang')
     sdl = cx.tools['sdl3']
     obj = os.path.join(cx.work, 'obj_launcher')
     os.makedirs(obj, exist_ok=True)
     try:
-        cx.run('link', [clang, '-x', 'c++', '-std=c++17', '-O2', '-w', '-D_CRT_SECURE_NO_WARNINGS', '-DLAUNCHER_VERSION="%s"' % version(),
-                        '-I' + os.path.join(REPO, 'launcher'), '-I' + os.path.join(REPO, 'third_party', 'stb'),
-                        '-I' + os.path.join(sdl, 'include'), '-c', os.path.join(REPO, 'launcher', 'launcher.cpp'), '-o', os.path.join(obj, 'launcher.o')],
-               log='launcher')
-        cx.run('link', [clang, os.path.join(obj, 'launcher.o'), os.path.join(sdl, 'lib', 'x64', 'SDL3.lib'), '-luser32', '-lshell32', '-lole32',
-                        '-lgdi32', '-ladvapi32', '-Wl,/SUBSYSTEM:WINDOWS', '-Wl,/ENTRY:mainCRTStartup', '-o', os.path.join(cx.work, LAUNCHER)], log='launcher')
+        if clang:
+            cx.run('link', [clang, '-x', 'c++', '-std=c++17', '-O2', '-w', '-D_CRT_SECURE_NO_WARNINGS', '-DLAUNCHER_VERSION="%s"' % version(),
+                            '-I' + os.path.join(REPO, 'launcher'), '-I' + os.path.join(REPO, 'third_party', 'stb'),
+                            '-I' + os.path.join(sdl, 'include'), '-c', os.path.join(REPO, 'launcher', 'launcher.cpp'), '-o', os.path.join(obj, 'launcher.o')],
+                   log='launcher')
+            cx.run('link', [clang, os.path.join(obj, 'launcher.o'), os.path.join(sdl, 'lib', 'x64', 'SDL3.lib'), '-luser32', '-lshell32', '-lole32',
+                            '-lgdi32', '-ladvapi32', '-lurlmon', '-lcrypt32', '-liphlpapi', '-lws2_32',
+                            '-Wl,/SUBSYSTEM:WINDOWS', '-Wl,/ENTRY:mainCRTStartup', '-o', os.path.join(cx.work, LAUNCHER)], log='launcher')
+        elif shutil.which('cl.exe') and shutil.which('link.exe'):
+            obj_msvc = os.path.join(obj, 'launcher.obj')
+            cx.run('link', ['cl.exe', '/nologo', '/std:c++17', '/EHsc', '/O2', '/W0', '/utf-8', '/D_CRT_SECURE_NO_WARNINGS',
+                            '/DLAUNCHER_VERSION="\\"%s\\""' % version(),
+                            '/I' + os.path.join(REPO, 'launcher'), '/I' + os.path.join(REPO, 'third_party', 'stb'),
+                            '/I' + os.path.join(sdl, 'include'), '/c', os.path.join(REPO, 'launcher', 'launcher.cpp'), '/Fo:' + obj_msvc],
+                   log='launcher')
+            cx.run('link', ['link.exe', '/nologo', '/SUBSYSTEM:WINDOWS', '/ENTRY:mainCRTStartup', obj_msvc,
+                            os.path.join(sdl, 'lib', 'x64', 'SDL3.lib'), 'user32.lib', 'shell32.lib', 'ole32.lib', 'gdi32.lib',
+                            'advapi32.lib', 'urlmon.lib', 'crypt32.lib', 'iphlpapi.lib', 'ws2_32.lib',
+                            '/OUT:' + os.path.join(cx.work, LAUNCHER)],
+                   log='launcher')
+        else:
+            clang9 = cx.tools['clang']
+            cx.run('link', [clang9, '-x', 'c++', '-std=c++17', '-O2', '-w', '-D_CRT_SECURE_NO_WARNINGS', '-DLAUNCHER_VERSION="%s"' % version(),
+                            '-I' + os.path.join(REPO, 'launcher'), '-I' + os.path.join(REPO, 'third_party', 'stb'),
+                            '-I' + os.path.join(sdl, 'include'), '-c', os.path.join(REPO, 'launcher', 'launcher.cpp'), '-o', os.path.join(obj, 'launcher.o')],
+                   log='launcher')
+            cx.run('link', [clang9, os.path.join(obj, 'launcher.o'), os.path.join(sdl, 'lib', 'x64', 'SDL3.lib'), '-luser32', '-lshell32', '-lole32',
+                            '-lgdi32', '-ladvapi32', '-lurlmon', '-lcrypt32', '-liphlpapi', '-lws2_32',
+                            '-Wl,/SUBSYSTEM:WINDOWS', '-Wl,/ENTRY:mainCRTStartup', '-o', os.path.join(cx.work, LAUNCHER)], log='launcher')
     except Fail as e:
         say('  WARNING: the launcher was not built (it needs a clang with C++17 for the MSVC library: LAUNCHER_LLVM or '
-            'C:\\Program Files\\LLVM): %s' % str(e).splitlines()[0])
+            'C:\\Program Files\\LLVM, or MSVC cl.exe): %s' % str(e).splitlines()[0])
     try:
         cx.run('link', [cx.tools['clang'], '-O2', '-w', '-D_CRT_SECURE_NO_WARNINGS', os.path.join(REPO, 'tools', 'extract', 'bntx_png.c'),
                         os.path.join(REPO, 'runtime', 'tex_decode.c'), '-I' + os.path.join(REPO, 'runtime'), '-o', os.path.join(cx.work, BNTX_PNG)],

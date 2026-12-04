@@ -2258,23 +2258,16 @@ static void mod_log(const char *fmt, ...) {
     va_end(ap);
     fflush(stdout);
 }
-static int mod_name_cmp(const void *a, const void *b) { return _stricmp((const char *)a, (const char *)b); }
+#include "mods_order.h"
 static void mods_load_code(void) {
 #ifndef __ANDROID__
     const char *env = getenv("TOMO_MODS");
-    char root[MAX_PATH], pat[MAX_PATH + 4];
+    char root[MAX_PATH];
     static char names[64][MAX_PATH], dirs[64][MAX_PATH];
-    int n = 0;
-    WIN32_FIND_DATAA fd;
+    int disabled = 0;
     snprintf(root, sizeof root, "%s", env && env[0] ? env : "..\\mods");
-    snprintf(pat, sizeof pat, "%s\\*", root);
-    HANDLE h = FindFirstFileA(pat, &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
-    do {
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != '.' && n < 64) snprintf(names[n++], MAX_PATH, "%s", fd.cFileName);
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
-    qsort(names, (size_t)n, sizeof names[0], mod_name_cmp);
+    int n = mods_collect(root, names, 64, &disabled);
+    (void)disabled;
 #ifdef _WIN32
     static const char file[] = "plugin.dll";
 #else

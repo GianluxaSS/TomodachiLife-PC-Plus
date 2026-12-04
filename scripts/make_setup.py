@@ -53,7 +53,7 @@ def payload(ref, out, top):
     """the zip the setup unpacks: the repository at ref, the launcher and SDL3.dll of the runtime package ref pins, and
     `top` ({name: bytes}) at the top of the folder"""
     install = git('show', '%s:scripts/install.py' % ref).decode('utf-8')
-    m = re.search(r"^RUNTIME_RELEASE = \(MIRROR \+ '([^']+)', '([0-9a-f]{64})'\)", install, re.M)
+    m = re.search(r"^RUNTIME_RELEASE = \((?:RUNTIME_)?MIRROR \+ '([^']+)', '([0-9a-f]{64})'\)", install, re.M)
     if not m:
         sys.exit('%s: no pinned runtime package in scripts/install.py' % ref)
     pkg = os.path.join(out, m.group(1))
@@ -135,7 +135,10 @@ def stamp(exe, zipdata, ico, manifest=MANIFEST, version=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--ref', default='HEAD', help='the git tag or commit whose files the setup installs')
-    ap.add_argument('--clang', default=os.environ.get('LAUNCHER_CLANG', r'C:\Program Files\LLVM\bin\clang.exe'))
+    default_clang = r'C:\Program Files\LLVM\bin\clang.exe'
+    if not os.path.exists(default_clang):
+        default_clang = os.path.join(REPO, 'deps', 'llvm', 'bin', 'clang.exe')
+    ap.add_argument('--clang', default=os.environ.get('LAUNCHER_CLANG', default_clang))
     ap.add_argument('--out', default=os.path.join(REPO, 'dist'))
     a = ap.parse_args()
     ico = icon()

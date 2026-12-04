@@ -39,4 +39,12 @@ int gfx_volume(void);                     /* volume = auto -1 | 0..100 (the copi
 const char *gfx_language(void);           /* language = auto "" | a language code of the game (nnmisc.c) */
 void gfx_set_overlay(int on);             /* frame_time_overlay, changed while running */
 int gfx_ini_set(const char *key, const char *value);      /* writes `key = value` into graphics.ini (the line replaced, comments kept; appended when missing); 1 = written */
+int gfx_sharpness(void);                  /* sharpness = off 0 | low 1 | medium 2 | high 3 (OpenGL present post-process, live) */
+void gfx_sharpness_set(int level);
+int gfx_fxaa(void);                       /* fxaa = off 0 | on 1 (OpenGL present post-process, live) */
+void gfx_fxaa_set(int on);
+int gfx_menu_theme(void);                 /* menu_theme = light 0 | dark 1 (menu.cpp F1/F2 theme, live) */
+void gfx_menu_theme_set(int dark);
+int gfx_copilot(void);                    /* copilot = off 0 | on 1 (nnhid.c 2nd controller merged into P1, live) */
+void gfx_copilot_set(int on);
 #endif
